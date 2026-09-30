@@ -1,0 +1,74 @@
+# 📚 Swaraj Library Management System — Android App
+
+A modern, real-time study space and student seat management Android application built with **Kotlin**, **Jetpack Compose**, **Material Design 3**, and **Firebase Cloud Firestore**.
+
+![Android](https://img.shields.io/badge/Platform-Android-green.svg)
+![Kotlin](https://img.shields.io/badge/Language-Kotlin-purple.svg)
+![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-blue.svg)
+![Firebase](https://img.shields.io/badge/Database-Firebase%20Firestore-orange.svg)
+![License](https://img.shields.io/badge/License-MIT-lightgrey.svg)
+
+---
+
+## ✨ Features Overview
+
+### 👤 Student Portal (Public & Privacy-First)
+- **Live Seat Availability Matrix**: Instant view of 220+ seats across 3 study halls with real-time occupancy updates.
+- **Study Hall Exploration**: Detailed breakdown of Hall amenities (AC vs. Non-AC, Desk vs. Bench, pricing per month).
+- **Seat Details Dialog**: Interactive popups showing seat number, amenities (WiFi, Power Socket, LED Lamp, RO Water), and admission availability without exposing private student records.
+
+### 🛡️ Admin Portal (Secure Management)
+- **Secure Authentication**: SHA-256 encrypted master access for library administrators.
+- **Seat & Student CRUD**: Register new admissions, reassign seats, edit phone numbers, and record notes.
+- **30-Day Automated Billing Lifecycle**: Real-time tracking of 30-day subscription renewals with visual status indicators:
+  - 🟢 **Active / Paid**: Valid ongoing membership.
+  - 🟠 **Expiring Soon**: 2-day reminder window.
+  - 🟡 **Expiring Today**: Immediate renewal required.
+  - 🔴 **Overdue / Expired**: Actionable alert for seat vacation.
+- **Direct Student Communication**: One-tap native shortcuts to **Call** or open direct **WhatsApp Chat** for fee reminders.
+
+---
+
+## 🏛️ Study Hall Configuration
+
+| Study Hall | Total Seats | Seat Type | Cooling | Monthly Fee |
+| :--- | :---: | :---: | :---: | :---: |
+| **Hall 1** | 77 | Desk | ❄️ AC | ₹800 / mo |
+| **Hall 2** | 73 | Bench | ❄️ AC | ₹800 / mo |
+| **Hall 3** | 70 | Desk | Non-AC | ₹700 / mo |
+| **Total Capacity** | **220 Seats** | — | — | — |
+
+---
+
+## 🛠️ Technology Stack & Architecture
+
+- **Language**: Kotlin 2.0+
+- **UI Framework**: Jetpack Compose with Material 3 (Declarative UI)
+- **Backend & Database**: Firebase Cloud Firestore (NoSQL Real-Time Sync)
+- **Concurrency & Asynchrony**: Kotlin Coroutines & StateFlow
+- **Architecture**: MVVM / Clean Repository Pattern
+- **Build System**: Gradle 9.0+
+
+---
+
+## 🚀 Getting Started & Installation
+
+### Prerequisites
+- Android Studio Ladybug / Iguana or newer
+- Android SDK 26+ (Tested up to Android 15 / API 35)
+- JDK 17 or JDK 21
+
+### Clone & Build
+```bash
+# Clone repository
+git clone https://github.com/<your-username>/swaraj-library-android.git
+
+# Open project in Android Studio
+# Run on connected Android device or Emulator
+./gradlew assembleDebug
+```
+
+---
+
+## 📄 License
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.

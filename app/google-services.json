@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "235959122847",
+    "project_id": "swarajlibrary-8d44a",
+    "storage_bucket": "swarajlibrary-8d44a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:235959122847:android:8cf10eb5e94b18896f1baa",
+        "android_client_info": {
+          "package_name": "com.example.swarajlibrary"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD2xA7iZQ-rnST4BEeGdTMGTSlt-DlaG4k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
