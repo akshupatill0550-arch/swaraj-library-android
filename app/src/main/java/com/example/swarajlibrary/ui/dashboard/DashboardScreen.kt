@@ -89,7 +89,12 @@ fun DashboardScreen(
                             }
                         }
                     }
-                    IconButton(onClick = onLogout) {
+                    IconButton(onClick = {
+                        if (isAdmin) {
+                            AuthManager.signOut()
+                        }
+                        onLogout()
+                    }) {
                         Icon(
                             if (isAdmin) Icons.AutoMirrored.Filled.Logout else Icons.Default.Home,
                             contentDescription = "Back", tint = White

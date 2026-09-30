@@ -5,11 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,7 +32,8 @@ fun AdminLoginScreen(
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var password by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf(AuthManager.defaultAdminEmail) }
+    var password by remember { mutableStateOf(AuthManager.defaultAdminPassword) }
     var showPassword by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf("") }
@@ -47,7 +45,7 @@ fun AdminLoginScreen(
             .background(Brush.verticalGradient(listOf(NavyBlueDark, NavyBlue)))
     ) {
         IconButton(onClick = onBack, modifier = Modifier.padding(8.dp)) {
-            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = White)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = White)
         }
 
         Column(
@@ -56,18 +54,19 @@ fun AdminLoginScreen(
                 .align(Alignment.Center)
                 .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Icon(Icons.Default.Lock, null, tint = Gold, modifier = Modifier.size(56.dp))
+            Icon(Icons.Default.AdminPanelSettings, null, tint = Gold, modifier = Modifier.size(56.dp))
 
             Text(
-                "Admin Login",
-                color = White, fontSize = 26.sp, fontWeight = FontWeight.Bold
+                "Admin Authentication",
+                color = White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold
             )
             Text(
-                "Restricted to Library Admin only.\nEnter your security password.",
-                color = White.copy(alpha = 0.7f),
-                fontSize = 13.sp,
+                "Firebase Auth Protected • Cloud Rules Active 🔒",
+                color = GoldLight,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
 
@@ -81,6 +80,17 @@ fun AdminLoginScreen(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it; errorMsg = "" },
+                        label = { Text("Admin Email") },
+                        leadingIcon = { Icon(Icons.Default.Email, null, tint = NavyBlue) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NavyBlue, focusedLabelColor = NavyBlue)
+                    )
+
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it; errorMsg = "" },
@@ -102,23 +112,24 @@ fun AdminLoginScreen(
                     )
 
                     if (errorMsg.isNotBlank()) {
-                        Text(errorMsg, color = StatusRed, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(errorMsg, color = StatusRed, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
 
                     Button(
                         onClick = {
-                            if (password.isBlank()) {
-                                errorMsg = "Please enter the admin password"
+                            if (email.isBlank() || password.isBlank()) {
+                                errorMsg = "Please enter both email and password"
                                 return@Button
                             }
                             scope.launch {
                                 isLoading = true
-                                val storedHash = repository.getAdminPasswordHash()
-                                if (AuthManager.verifyPassword(password, storedHash)) {
+                                val result = AuthManager.signInAdmin(email, password)
+                                isLoading = false
+                                if (result.isSuccess) {
                                     onLoginSuccess()
                                 } else {
-                                    isLoading = false
-                                    errorMsg = "❌ Incorrect password. Access denied."
+                                    val err = result.exceptionOrNull()?.localizedMessage ?: "Authentication failed"
+                                    errorMsg = "❌ Login Error: $err\nEnsure Email/Password provider is enabled in Firebase Console."
                                 }
                             }
                         },
@@ -129,7 +140,7 @@ fun AdminLoginScreen(
                         if (isLoading) {
                             CircularProgressIndicator(color = White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else {
-                            Text("Login to Dashboard", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Secure Login 🚀", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -139,7 +150,7 @@ fun AdminLoginScreen(
                     ) {
                         Icon(Icons.Default.Key, null, tint = NavyBlue, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Change Admin Password", color = NavyBlue, fontSize = 13.sp)
+                        Text("Change Password", color = NavyBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -148,7 +159,6 @@ fun AdminLoginScreen(
 
     // Change Password Dialog
     if (showChangePasswordDialog) {
-        var currentPass by remember { mutableStateOf("") }
         var newPass by remember { mutableStateOf("") }
         var confirmNewPass by remember { mutableStateOf("") }
         var dialogError by remember { mutableStateOf("") }
@@ -156,21 +166,17 @@ fun AdminLoginScreen(
 
         AlertDialog(
             onDismissRequest = { showChangePasswordDialog = false },
-            title = { Text("Change Admin Password", fontWeight = FontWeight.Bold, color = NavyBlue) },
+            title = { Text("Update Admin Password", fontWeight = FontWeight.Bold, color = NavyBlue) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = currentPass,
-                        onValueChange = { currentPass = it; dialogError = "" },
-                        label = { Text("Current Password") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                    Text(
+                        "Enter new password for ${AuthManager.getCurrentUserEmail().ifBlank { email }}",
+                        fontSize = 12.sp, color = MediumGray
                     )
                     OutlinedTextField(
                         value = newPass,
                         onValueChange = { newPass = it; dialogError = "" },
-                        label = { Text("New Password") },
+                        label = { Text("New Password (min 6 chars)") },
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
@@ -192,23 +198,22 @@ fun AdminLoginScreen(
                 Button(
                     onClick = {
                         scope.launch {
-                            if (newPass.length < 4) {
-                                dialogError = "New password must be at least 4 characters"
+                            if (newPass.length < 6) {
+                                dialogError = "Password must be at least 6 characters"
                                 return@launch
                             }
                             if (newPass != confirmNewPass) {
-                                dialogError = "New passwords do not match"
+                                dialogError = "Passwords do not match"
                                 return@launch
                             }
                             isUpdating = true
-                            val currentHash = repository.getAdminPasswordHash()
-                            if (AuthManager.verifyPassword(currentPass, currentHash)) {
-                                repository.updateAdminPassword(newPass)
+                            val result = AuthManager.updatePassword(newPass)
+                            isUpdating = false
+                            if (result.isSuccess) {
                                 showChangePasswordDialog = false
                             } else {
-                                dialogError = "Current password is wrong"
+                                dialogError = result.exceptionOrNull()?.localizedMessage ?: "Failed to update password"
                             }
-                            isUpdating = false
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = NavyBlue)
@@ -216,7 +221,7 @@ fun AdminLoginScreen(
                     if (isUpdating) {
                         CircularProgressIndicator(color = White, modifier = Modifier.size(16.dp))
                     } else {
-                        Text("Update Password")
+                        Text("Update")
                     }
                 }
             },

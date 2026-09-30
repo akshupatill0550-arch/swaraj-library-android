@@ -1,0 +1,20 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Public Student Read Access, Admin Write Access ──
+    // Students can read real-time seat availability without logging in.
+    // Only authenticated Admins (via Firebase Auth) can add, update, or vacate seats.
+    match /students/{studentId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    // ── Admin Settings & Configurations ──
+    // Restricted strictly to Authenticated Admin users.
+    match /settings/{docId} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}

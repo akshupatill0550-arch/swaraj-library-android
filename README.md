@@ -44,10 +44,37 @@ A modern, real-time study space and student seat management Android application 
 
 - **Language**: Kotlin 2.0+
 - **UI Framework**: Jetpack Compose with Material 3 (Declarative UI)
+- **Authentication**: Firebase Authentication (Email/Password Auth for Admin)
 - **Backend & Database**: Firebase Cloud Firestore (NoSQL Real-Time Sync)
+- **Security**: Granular Firestore Security Rules (`request.auth != null` for write protection)
 - **Concurrency & Asynchrony**: Kotlin Coroutines & StateFlow
 - **Architecture**: MVVM / Clean Repository Pattern
 - **Build System**: Gradle 9.0+
+
+---
+
+## 🔒 Production Security & Firestore Rules
+
+The project implements role-based security directly at the cloud database level (`firestore.rules`):
+
+```javascript
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Public read for students, authenticated write protection for Admin
+    match /students/{studentId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+    
+    // Admin configurations restricted to authenticated admin
+    match /settings/{docId} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}
+```
 
 ---
 

@@ -129,26 +129,13 @@ class FirestoreRepository {
         return if (student.feeStatus == "PAID") FeePaymentStatus.PAID else FeePaymentStatus.PENDING
     }
 
-    // ── Admin Auth ────────────────────────────────
+    // ── Admin Auth & Cleanup ──────────────────────
 
-    suspend fun getAdminPasswordHash(): String {
-        return try {
-            val doc = settingsDoc.get().await()
-            val savedHash = doc.getString("passwordHash")
-            if (savedHash.isNullOrBlank()) {
-                val defaultHash = AuthManager.hashPassword(defaultPassword)
-                settingsDoc.set(mapOf("passwordHash" to defaultHash)).await()
-                defaultHash
-            } else {
-                savedHash
-            }
-        } catch (e: Exception) {
-            AuthManager.hashPassword(defaultPassword)
-        }
-    }
+    suspend fun getAdminPasswordHash(): String =
+        AuthManager.hashPassword(defaultPassword)
 
     suspend fun updateAdminPassword(newPassword: String) {
-        settingsDoc.set(mapOf("passwordHash" to AuthManager.hashPassword(newPassword))).await()
+        AuthManager.updatePassword(newPassword)
     }
 
     suspend fun clearAllNotificationsFromFirestore() {
