@@ -118,21 +118,21 @@ class SwarajLibraryFullFeatureTest {
     // ─────────────────────────────────────────────
     @Test
     fun testAdminAuthentication() {
-        val defaultPassword = "7588@"
+        val testPassword = "secureTestPassword123"
         
         fun hashPassword(password: String): String {
             val bytes = MessageDigest.getInstance("SHA-256").digest(password.toByteArray())
             return bytes.joinToString("") { "%02x".format(it) }
         }
 
-        val storedHash = hashPassword(defaultPassword)
+        val storedHash = hashPassword(testPassword)
         
         // Successful login
-        val inputCorrect = "7588@"
+        val inputCorrect = "secureTestPassword123"
         assertEquals(storedHash, hashPassword(inputCorrect))
         
         // Failed login
-        val inputWrong = "1234@"
+        val inputWrong = "wrongPassword123"
         assertNotEquals(storedHash, hashPassword(inputWrong))
     }
 

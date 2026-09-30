@@ -78,6 +78,14 @@ service cloud.firestore {
 
 ---
 
+## 🔐 Environment & Key Security
+
+- **Zero Hard-Coded Secrets**: No API keys, administrative passwords, or sensitive credentials are hard-coded in Kotlin source code or `gradle.properties`.
+- **Runtime Authentication**: Admin access uses live runtime authentication via **Firebase Authentication** with SHA-256 password hashing.
+- **Client Configuration**: Firebase client connectivity is configured standardly via `google-services.json`, with all data protected at the cloud level by `firestore.rules`.
+
+---
+
 ## 🚀 Getting Started & Installation
 
 ### Prerequisites

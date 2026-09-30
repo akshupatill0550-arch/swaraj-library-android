@@ -14,8 +14,6 @@ class FirestoreRepository {
     private val studentsCol = db.collection("students")
     private val settingsDoc = db.collection("settings").document("admin")
 
-    val defaultPassword = "7588@"
-
     // ── Helpers ───────────────────────────────────
 
     private fun docToStudent(doc: com.google.firebase.firestore.DocumentSnapshot): Student? {
@@ -130,9 +128,6 @@ class FirestoreRepository {
     }
 
     // ── Admin Auth & Cleanup ──────────────────────
-
-    suspend fun getAdminPasswordHash(): String =
-        AuthManager.hashPassword(defaultPassword)
 
     suspend fun updateAdminPassword(newPassword: String) {
         AuthManager.updatePassword(newPassword)

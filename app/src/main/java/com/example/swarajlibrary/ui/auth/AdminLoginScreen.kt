@@ -33,7 +33,7 @@ fun AdminLoginScreen(
 ) {
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf(AuthManager.defaultAdminEmail) }
-    var password by remember { mutableStateOf(AuthManager.defaultAdminPassword) }
+    var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf("") }

@@ -14,7 +14,6 @@ object AuthManager {
     private const val KEY_LOGGED_IN = "admin_logged_in"
 
     val defaultAdminEmail = "admin@swarajlibrary.com"
-    val defaultAdminPassword = "7588@"
 
     fun isUserAuthenticated(): Boolean = auth.currentUser != null
 
