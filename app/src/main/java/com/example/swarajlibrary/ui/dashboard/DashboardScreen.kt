@@ -1,36 +1,71 @@
 package com.example.swarajlibrary.ui.dashboard
 
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.swarajlibrary.data.*
+import com.example.swarajlibrary.notifications.DevicePreferences
+import com.example.swarajlibrary.notifications.MembershipReminderWorker
+import com.example.swarajlibrary.notifications.NotificationHelper
+import com.example.swarajlibrary.security.SecureVault
+import com.example.swarajlibrary.security.SecurityGuard
+import com.example.swarajlibrary.security.UpiIntegrityStatus
 import com.example.swarajlibrary.theme.*
+import com.example.swarajlibrary.ui.animations.*
+import com.example.swarajlibrary.ui.auth.ChangeAdminPasswordDialog
+import com.example.swarajlibrary.ui.common.ContactActions
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.absoluteValue
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -39,11 +74,118 @@ fun DashboardScreen(
     isAdmin: Boolean = false,
     onHallClick: (Int) -> Unit,
     onViewAllStudents: () -> Unit,
+    onOpenNotifications: () -> Unit = {},
+    onOpenRevenue: () -> Unit = {},
+    onEditStudent: (Student) -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     val allStudents by repository.getAllStudents().collectAsState(initial = emptyList())
-    val expiringToday = allStudents.filter { repository.getDaysRemaining(it) == 0 }
-    val expired = allStudents.filter { repository.getDaysRemaining(it) < 0 }
+    val firestoreNotifs by repository.getNotificationsFlow().collectAsState(initial = emptyList())
+    val settings by repository.getLibrarySettingsFlow().collectAsState(initial = LibrarySettings())
+    val auditLogs by if (isAdmin) {
+        repository.getSecurityAuditLogsFlow().collectAsState(initial = emptyList())
+    } else {
+        remember { mutableStateOf(emptyList()) }
+    }
+    val syncState by repository.syncState.collectAsState()
+
+    val prefsVersion by DevicePreferences.changes.collectAsState()
+    val readIds = remember(prefsVersion) { DevicePreferences.getReadIds(context) }
+    val dismissedAlertIds = remember(prefsVersion) { DevicePreferences.getDismissedAlertIds(context) }
+    val dismissedNoticeIds = remember(prefsVersion) { DevicePreferences.getDismissedNoticeIds(context) }
+    val dismissedBannerKey = remember(prefsVersion) { DevicePreferences.getDismissedBannerKey(context) }
+    var linkedRefreshKey by remember { mutableIntStateOf(0) }
+    var vaultRefreshKey by remember { mutableIntStateOf(0) }
+    var showLinkSeatDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showSecurityCenterDialog by remember { mutableStateOf(false) }
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var showLogoutConfirmDialog by remember { mutableStateOf(false) }
+
+    val upiIntegrity = remember(settings.upiId, vaultRefreshKey) {
+        SecurityGuard.evaluateUpiIntegrity(
+            cloudUpiId = settings.upiId,
+            pinnedUpiId = SecureVault.getTrustedUpi(context),
+            pinnedUpiHash = SecureVault.getTrustedUpiHash(context)
+        )
+    }
+
+    val linkedStudent = remember(allStudents, linkedRefreshKey, isAdmin) {
+        if (isAdmin) null else MembershipReminderWorker.resolveLinkedStudent(context, allStudents)
+    }
+
+    val rawAlerts = remember(allStudents, settings, linkedStudent, isAdmin) {
+        if (isAdmin) {
+            ReminderEngine.generateAlerts(allStudents, settings.reminderDaysBefore)
+        } else if (linkedStudent != null) {
+            ReminderEngine.generateAlerts(listOf(linkedStudent), settings.reminderDaysBefore)
+        } else {
+            emptyList()
+        }
+    }
+    val alerts = remember(rawAlerts, dismissedAlertIds) {
+        ReminderEngine.filterVisibleAlerts(rawAlerts, dismissedAlertIds)
+    }
+
+    val relevantNotices = remember(firestoreNotifs, isAdmin, linkedStudent, dismissedNoticeIds) {
+        val linkedId = linkedStudent?.id ?: DevicePreferences.getLinkedStudentId(context)
+        val linkedPhone = linkedStudent?.phone ?: DevicePreferences.getLinkedPhone(context)
+        ReminderEngine.filterVisibleNotices(
+            notices = firestoreNotifs,
+            isAdmin = isAdmin,
+            linkedStudentId = linkedId,
+            linkedPhone = linkedPhone,
+            dismissedNoticeIds = dismissedNoticeIds,
+            includeAllStudentBroadcastsForAdmin = false
+        )
+    }
+
+    val unreadNotices = relevantNotices.filter { !readIds.contains(it.id) }
+    val latestBannerKey = "${alerts.firstOrNull()?.id ?: "none"}_${unreadNotices.firstOrNull()?.id ?: "none"}"
+    val isBannerDismissed = dismissedBannerKey == latestBannerKey
+
+    val unreadAlertCount = alerts.count { !readIds.contains(it.id) } + unreadNotices.size
+
+    // Trigger system heads-up notifications after initial UI frame renders smoothly
+    LaunchedEffect(allStudents, firestoreNotifs, isAdmin, linkedRefreshKey) {
+        if (allStudents.isNotEmpty() || firestoreNotifs.isNotEmpty()) {
+            delay(850L)
+            MembershipReminderWorker.runCheckNow(context, forceResend = false)
+        }
+    }
+
+    val expiredAlerts = alerts.filter { it.alertCategory == "EXPIRED" }
+    val expiringTodayAlerts = alerts.filter { it.alertCategory == "EXPIRING_TODAY" }
+    val expiringSoonAlerts = alerts.filter { it.alertCategory == "EXPIRING_SOON" }
+    val pendingFeeAlerts = alerts.filter { it.alertCategory == "FEE_PENDING" }
+
+    val (bellTilt, badgePulse) = if (unreadAlertCount > 0) {
+        val infiniteBell = rememberInfiniteTransition(label = "bell_pulse")
+        val tilt by infiniteBell.animateFloat(
+            initialValue = -7f,
+            targetValue = 7f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(650, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "bell_tilt"
+        )
+        val pulse by infiniteBell.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "badge_pulse"
+        )
+        tilt to pulse
+    } else {
+        0f to 1f
+    }
 
     Scaffold(
         topBar = {
@@ -62,42 +204,88 @@ fun DashboardScreen(
                         }
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("Swaraj Library", style = MaterialTheme.typography.titleMedium, color = White, fontWeight = FontWeight.ExtraBold)
                             Text(
-                                if (isAdmin) "Admin Dashboard ⚡" else "Student View 📖",
+                                settings.libraryName.ifBlank { "Swaraj Library" },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = White,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                if (isAdmin) "Admin Mode" else "Student Portal",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = GoldLight
+                                color = GoldLight,
+                                maxLines = 1
                             )
                         }
                     }
                 },
                 actions = {
-                    if (isAdmin) {
-                        Surface(
-                            onClick = onViewAllStudents,
-                            color = White.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.padding(end = 4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Default.People, null, tint = White, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Students", color = White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    // Notification Bell with Live Pulsing Badge
+                    IconButton(onClick = onOpenNotifications) {
+                        BadgedBox(
+                            badge = {
+                                if (unreadAlertCount > 0) {
+                                    Badge(
+                                        containerColor = StatusRed,
+                                        contentColor = White,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = badgePulse
+                                            scaleY = badgePulse
+                                        }
+                                    ) {
+                                        Text(
+                                            if (unreadAlertCount > 99) "99+" else unreadAlertCount.toString(),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
+                        ) {
+                            Icon(
+                                Icons.Default.Notifications,
+                                contentDescription = "Notifications",
+                                tint = White,
+                                modifier = Modifier.graphicsLayer {
+                                    if (unreadAlertCount > 0) rotationZ = bellTilt
+                                }
+                            )
                         }
                     }
-                    IconButton(onClick = {
-                        if (isAdmin) {
-                            AuthManager.signOut()
+
+                    if (isAdmin) {
+                        IconButton(onClick = { showSecurityCenterDialog = true }) {
+                            Icon(
+                                imageVector = if (upiIntegrity.status == UpiIntegrityStatus.TAMPERED_OR_CHANGED || upiIntegrity.status == UpiIntegrityStatus.INVALID_FORMAT) {
+                                    Icons.Default.GppMaybe
+                                } else {
+                                    Icons.Default.VerifiedUser
+                                },
+                                contentDescription = "Security Center",
+                                tint = when (upiIntegrity.status) {
+                                    UpiIntegrityStatus.TAMPERED_OR_CHANGED, UpiIntegrityStatus.INVALID_FORMAT -> StatusRed
+                                    UpiIntegrityStatus.VERIFIED -> Color(0xFF4ADE80)
+                                    UpiIntegrityStatus.UNPINNED -> GoldLight
+                                }
+                            )
                         }
-                        onLogout()
-                    }) {
+                        IconButton(onClick = onOpenRevenue) {
+                            Icon(Icons.Default.CurrencyRupee, contentDescription = "Revenue & Payments", tint = GoldLight)
+                        }
+                        IconButton(onClick = { showSettingsDialog = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Library Settings", tint = White)
+                        }
+                        IconButton(onClick = onViewAllStudents) {
+                            Icon(Icons.Default.People, contentDescription = "All Students", tint = White)
+                        }
+                    }
+
+                    IconButton(onClick = { showLogoutConfirmDialog = true }) {
                         Icon(
-                            if (isAdmin) Icons.AutoMirrored.Filled.Logout else Icons.Default.Home,
-                            contentDescription = "Back", tint = White
+                            Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = if (isAdmin) "Log Out" else "Switch Portal",
+                            tint = White
                         )
                     }
                 },
@@ -114,17 +302,89 @@ fun DashboardScreen(
         ) {
             // Header Welcome Banner
             item {
-                HeaderWelcomeBanner(isAdmin = isAdmin)
+                HeaderWelcomeBanner(
+                    isAdmin = isAdmin,
+                    unreadCount = unreadAlertCount,
+                    syncState = syncState,
+                    onBellClick = onOpenNotifications
+                )
             }
 
-            // Alert Banner — admin only
-            if (isAdmin && (expiringToday.isNotEmpty() || expired.isNotEmpty())) {
+            // Security Tamper Warning if Cloud UPI was altered outside this Admin device
+            if (isAdmin && (upiIntegrity.status == UpiIntegrityStatus.TAMPERED_OR_CHANGED || upiIntegrity.status == UpiIntegrityStatus.INVALID_FORMAT)) {
                 item {
-                    AlertBanner(
-                        expiringToday = expiringToday,
-                        expired = expired,
+                    UpiTamperAlertBanner(
+                        report = upiIntegrity,
+                        onOpenSettings = { showSettingsDialog = true },
+                        onOpenSecurityCenter = { showSecurityCenterDialog = true },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            // Live In-App Floating Notification Banner (on-screen alert)
+            item {
+                AnimatedVisibility(
+                    visible = !isBannerDismissed && (alerts.isNotEmpty() || unreadNotices.isNotEmpty()),
+                    enter = expandVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) + fadeIn(tween(300)),
+                    exit = shrinkVertically(tween(240)) + fadeOut(tween(200))
+                ) {
+                    LiveOnScreenNotificationCard(
+                        isAdmin = isAdmin,
+                        alerts = alerts,
+                        unreadNotices = unreadNotices,
+                        onOpenCenter = onOpenNotifications,
+                        onDismiss = {
+                            val showingNotice = unreadNotices.isNotEmpty() &&
+                                (unreadNotices.first().type == LibraryNotification.TYPE_SEAT_VACATED || alerts.isEmpty())
+                            if (showingNotice) {
+                                DevicePreferences.dismissNotice(context, unreadNotices.first().id)
+                                Toast.makeText(context, "Notice deleted", Toast.LENGTH_SHORT).show()
+                            } else if (alerts.isNotEmpty() && (!isAdmin || alerts.size == 1)) {
+                                DevicePreferences.dismissAlert(context, alerts.first().id)
+                                Toast.makeText(context, "Alert deleted", Toast.LENGTH_SHORT).show()
+                            } else {
+                                DevicePreferences.setDismissedBannerKey(context, latestBannerKey)
+                            }
+                        }
+                    )
+                }
+            }
+
+            // Student Mode: Personal Linked Seat & Monthly Fee Card + Notices
+            if (!isAdmin) {
+                item {
+                    StudentMembershipTrackerCard(
+                        linkedStudent = linkedStudent,
+                        settings = settings,
+                        onLinkClick = { showLinkSeatDialog = true },
+                        onUnlinkClick = {
+                            DevicePreferences.clearLinkedStudent(context)
+                            linkedRefreshKey++
+                            Toast.makeText(context, "Seat unlinked from this device", Toast.LENGTH_SHORT).show()
+                        },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
+                }
+
+                if (relevantNotices.isNotEmpty()) {
+                    item {
+                        StudentNoticesStrip(
+                            notices = relevantNotices.take(2),
+                            readIds = readIds,
+                            onViewAll = onOpenNotifications,
+                            onDismissLatest = { notice ->
+                                DevicePreferences.dismissNotice(context, notice.id)
+                                Toast.makeText(context, "Notice deleted", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 
@@ -138,54 +398,329 @@ fun DashboardScreen(
                 )
             }
 
-            // Hall Slides
+            // Admin Revenue Quick Card + Student Directory Quick Button
+            if (isAdmin) {
+                item {
+                    AdminQuickActionsRow(
+                        allStudents = allStudents,
+                        repository = repository,
+                        onOpenRevenue = onOpenRevenue,
+                        onViewAllStudents = onViewAllStudents,
+                        onOpenAlerts = onOpenNotifications,
+                        alertCount = alerts.size,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Study Halls Carousel + Quick Jump Chips (Hall 1, Hall 2, Hall 3, Hall 5)
             item {
                 HallSlidesSection(
                     allStudents = allStudents,
-                    repository = repository,
-                    isAdmin = isAdmin,
                     onHallClick = onHallClick
                 )
             }
 
-            // Expiring Today — admin only
-            if (isAdmin && expiringToday.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.NotificationsActive, null, tint = StatusOrange, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Expiring Today", style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold, color = NavyBlue)
+            // Admin Actionable Expiry & Fee Due Lists
+            if (isAdmin) {
+                val alertSections = listOf(
+                    DashboardAlertSectionSpec(
+                        alerts = expiredAlerts,
+                        icon = Icons.Default.Warning,
+                        tint = StatusRed,
+                        title = "Expired & Overdue (${expiredAlerts.size})",
+                        isPendingFeeSection = false
+                    ),
+                    DashboardAlertSectionSpec(
+                        alerts = expiringTodayAlerts,
+                        icon = Icons.Default.NotificationsActive,
+                        tint = StatusOrange,
+                        title = "Ending Today (${expiringTodayAlerts.size})",
+                        isPendingFeeSection = false
+                    ),
+                    DashboardAlertSectionSpec(
+                        alerts = expiringSoonAlerts,
+                        icon = Icons.Default.Schedule,
+                        tint = GoldDark,
+                        title = "Ending in Next ${settings.reminderDaysBefore} Days (${expiringSoonAlerts.size})",
+                        isPendingFeeSection = false
+                    ),
+                    DashboardAlertSectionSpec(
+                        alerts = pendingFeeAlerts,
+                        icon = Icons.Default.AccountBalanceWallet,
+                        tint = StatusPurple,
+                        title = "Pending Fee Payments (${pendingFeeAlerts.size})",
+                        isPendingFeeSection = true
+                    )
+                )
+                alertSections.filter { it.alerts.isNotEmpty() }.forEach { section ->
+                    item {
+                        SectionTitleRow(
+                            icon = section.icon,
+                            tint = section.tint,
+                            title = section.title
+                        )
                     }
-                }
-                items(expiringToday) { student ->
-                    ExpiringStudentCard(student, repository, false,
-                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                }
-            }
-
-            // Expired — admin only
-            if (isAdmin && expired.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Warning, null, tint = StatusRed, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Expired Memberships", style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold, color = NavyBlue)
+                    items(section.alerts, key = { it.id }) { alert ->
+                        AdminAlertStudentCard(
+                            alert = alert,
+                            settings = settings,
+                            onEdit = { onEditStudent(alert.student) },
+                            onRenew = {
+                                scope.launch {
+                                    try {
+                                        repository.renewStudentMembership(
+                                            student = alert.student,
+                                            amount = alert.student.feeAmount,
+                                            paymentMode = alert.student.paymentMode
+                                        )
+                                        val msg = if (section.isPendingFeeSection) {
+                                            "Fee marked PAID for ${alert.student.name}!"
+                                        } else {
+                                            "${alert.student.name} renewed for 30 days!"
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            onNotifyApp = {
+                                scope.launch {
+                                    sendAppReminder(context, repository, alert)
+                                }
+                            },
+                            onDelete = {
+                                DevicePreferences.dismissAlert(context, alert.id)
+                                Toast.makeText(context, "Alert deleted", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
                     }
-                }
-                items(expired) { student ->
-                    ExpiringStudentCard(student, repository, true,
-                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 }
             }
         }
+    }
+
+    // ── Link Student Seat Dialog ──
+    if (showLinkSeatDialog) {
+        var phoneInput by remember { mutableStateOf(DevicePreferences.getLinkedPhone(context)) }
+        var selectedHallId by remember { mutableIntStateOf(HallConfig.halls.first().id) }
+        var seatInput by remember { mutableStateOf("") }
+        var linkError by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showLinkSeatDialog = false },
+            title = { Text("Track Your Seat & Fees", fontWeight = FontWeight.Bold, color = NavyBlue) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Enter your registered 10-digit phone number OR pick your Hall & Seat to get automatic monthly renewal & fee alerts.",
+                        fontSize = 12.sp, color = MediumGray
+                    )
+                    OutlinedTextField(
+                        value = phoneInput,
+                        onValueChange = { if (it.length <= 10) phoneInput = it; linkError = "" },
+                        label = { Text("Registered Phone Number") },
+                        leadingIcon = { Icon(Icons.Default.Phone, null, tint = NavyBlue) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("— OR verify by Hall & Seat —", fontSize = 11.sp, color = MediumGray)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(HallConfig.halls) { h ->
+                            FilterChip(
+                                selected = selectedHallId == h.id,
+                                onClick = { selectedHallId = h.id },
+                                label = { Text(h.name, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = seatInput,
+                        onValueChange = { seatInput = it; linkError = "" },
+                        label = { Text("Seat Number (optional)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (linkError.isNotBlank()) {
+                        Text(linkError, color = StatusRed, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val normPhone = MembershipReminderWorker.normalizePhone(phoneInput)
+                        val seatNum = seatInput.toIntOrNull()
+                        val match = when {
+                            normPhone.length >= 10 -> allStudents.firstOrNull {
+                                MembershipReminderWorker.normalizePhone(it.phone) == normPhone
+                            }
+                            seatNum != null -> allStudents.firstOrNull {
+                                it.hallId == selectedHallId && it.seatNumber == seatNum
+                            }
+                            else -> null
+                        }
+
+                        if (match != null) {
+                            DevicePreferences.linkStudent(
+                                context = context,
+                                studentId = match.id,
+                                name = match.name,
+                                phone = match.phone,
+                                hallId = match.hallId,
+                                seatNumber = match.seatNumber
+                            )
+                            linkedRefreshKey++
+                            DevicePreferences.clearTodaySentMarkers(context)
+                            MembershipReminderWorker.runImmediateCheck(context)
+                            showLinkSeatDialog = false
+                            Toast.makeText(context, "Linked Seat ${match.seatNumber} (${HallConfig.getHall(match.hallId).name})!", Toast.LENGTH_SHORT).show()
+                        } else {
+                            linkError = "No active admission found matching those details."
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NavyBlue)
+                ) {
+                    Text("Link My Seat")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLinkSeatDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // ── Admin Library Settings Dialog (Re-Authentication + UPI Pinning Required) ──
+    if (showSettingsDialog) {
+        SecureLibrarySettingsDialog(
+            repository = repository,
+            settings = settings,
+            onDismiss = { showSettingsDialog = false },
+            onSaved = {
+                vaultRefreshKey++
+                showSettingsDialog = false
+            },
+            onOpenChangePassword = {
+                showSettingsDialog = false
+                showChangePasswordDialog = true
+            }
+        )
+    }
+
+    // ── Admin High-Security Defense Center Dialog ──
+    if (showSecurityCenterDialog && isAdmin) {
+        AdminSecurityCenterDialog(
+            repository = repository,
+            settings = settings,
+            upiIntegrity = upiIntegrity,
+            auditLogs = auditLogs,
+            onDismiss = { showSecurityCenterDialog = false },
+            onOpenSettings = {
+                showSecurityCenterDialog = false
+                showSettingsDialog = true
+            },
+            onUpiPinned = {
+                vaultRefreshKey++
+            }
+        )
+    }
+
+    if (showChangePasswordDialog) {
+        ChangeAdminPasswordDialog(
+            repository = repository,
+            emailInput = AuthManager.getCurrentUserEmail().ifBlank { AuthManager.defaultAdminEmail },
+            keepSignedInAfterUpdate = true,
+            onDismiss = { showChangePasswordDialog = false },
+            onPasswordChanged = { showChangePasswordDialog = false }
+        )
+    }
+
+    if (showLogoutConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirmDialog = false },
+            icon = {
+                Icon(
+                    Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = null,
+                    tint = if (isAdmin) StatusRed else NavyBlue
+                )
+            },
+            title = {
+                Text(
+                    text = if (isAdmin) "Log Out of Admin Mode?" else "Switch Portal?",
+                    fontWeight = FontWeight.Bold,
+                    color = NavyBlue
+                )
+            },
+            text = {
+                Text(
+                    text = if (isAdmin) {
+                        "You will return to the portal chooser and need the admin password next time."
+                    } else {
+                        "You will return to the Student / Admin chooser screen."
+                    },
+                    fontSize = 13.sp,
+                    color = DarkGray
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLogoutConfirmDialog = false
+                        if (isAdmin) {
+                            AuthManager.setAdminLoggedIn(context, false)
+                        }
+                        DevicePreferences.setActiveRole(context, "")
+                        onLogout()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isAdmin) StatusRed else NavyBlue
+                    )
+                ) {
+                    Text(if (isAdmin) "Log Out" else "Switch Portal")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirmDialog = false }) {
+                    Text("Stay")
+                }
+            }
+        )
+    }
+}
+
+private suspend fun sendAppReminder(
+    context: android.content.Context,
+    repository: FirestoreRepository,
+    alert: MembershipAlert
+) {
+    try {
+        repository.sendNotification(
+            LibraryNotification(
+                title = "Fee & Membership Reminder",
+                message = alert.studentMessage,
+                type = when (alert.alertCategory) {
+                    "EXPIRED" -> LibraryNotification.TYPE_EXPIRED
+                    "EXPIRING_TODAY" -> LibraryNotification.TYPE_EXPIRING_TODAY
+                    "EXPIRING_SOON" -> LibraryNotification.TYPE_EXPIRING_SOON
+                    else -> LibraryNotification.TYPE_FEE_DUE
+                },
+                targetRole = LibraryNotification.ROLE_STUDENT,
+                targetStudentId = alert.student.id,
+                targetStudentName = alert.student.name,
+                targetPhone = alert.student.phone,
+                hallId = alert.student.hallId,
+                seatNumber = alert.student.seatNumber,
+                feeAmount = alert.student.feeAmount
+            )
+        )
+        Toast.makeText(context, "App reminder sent to ${alert.student.name}!", Toast.LENGTH_SHORT).show()
+    } catch (e: Exception) {
+        Toast.makeText(context, "Failed to send reminder: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
     }
 }
 
@@ -193,60 +728,435 @@ fun DashboardScreen(
 // HEADER BANNER
 // ─────────────────────────────────────────
 @Composable
-fun HeaderWelcomeBanner(isAdmin: Boolean) {
+fun HeaderWelcomeBanner(
+    isAdmin: Boolean,
+    unreadCount: Int,
+    syncState: SyncState,
+    onBellClick: () -> Unit
+) {
     val sdf = SimpleDateFormat("EEEE, dd MMMM", Locale.getDefault())
     val currentDate = sdf.format(Date())
+
+    val headerBgBrush = remember {
+        Brush.verticalGradient(listOf(NavyBlue, Color(0xFF1E3A68)))
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(NavyBlue, Color(0xFF1E3A68))
-                )
-            )
-            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .background(headerBgBrush)
+            .goldShimmerSweep(shimmerColor = GoldLight, alpha = 0.08f, durationMs = 2400)
+            .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
-        Column {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isAdmin) "Welcome back, Admin 👋" else "Find Your Perfect Study Seat ✨",
+                        color = White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CalendarToday, null, tint = GoldLight, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "$currentDate • ${HallConfig.halls.size} Halls (${HallConfig.totalSeats} Seats)",
+                            color = White.copy(alpha = 0.8f),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                if (unreadCount > 0) {
+                    Surface(
+                        onClick = onBellClick,
+                        color = StatusRed,
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, null, tint = White, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("$unreadCount Alert(s)", color = White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+            }
+
+            // Real-time Firebase sync indicator strip
+            val syncDotColor = when {
+                syncState.errorMessage != null -> StatusRed
+                syncState.isLiveFromServer && !syncState.hasPendingWrites -> Color(0xFF4ADE80)
+                else -> GoldLight
+            }
+            val syncText = when {
+                syncState.errorMessage != null -> "Firebase Sync Issue: ${syncState.errorMessage}"
+                syncState.hasPendingWrites -> "Syncing changes to Firebase..."
+                syncState.isLiveFromServer -> "Firebase Cloud Synced Live"
+                else -> "Connecting to Firebase..."
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LivePulseBeacon(
+                    color = syncDotColor,
+                    dotSize = 7.dp,
+                    pulseActive = syncState.hasPendingWrites || (!syncState.isLiveFromServer && syncState.errorMessage == null)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(syncText, color = White.copy(alpha = 0.82f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+private data class DashboardAlertSectionSpec(
+    val alerts: List<MembershipAlert>,
+    val icon: ImageVector,
+    val tint: Color,
+    val title: String,
+    val isPendingFeeSection: Boolean
+)
+
+// ─────────────────────────────────────────
+// LIVE IN-APP NOTIFICATION POPUP BANNER
+// ─────────────────────────────────────────
+@Composable
+fun LiveOnScreenNotificationCard(
+    isAdmin: Boolean,
+    alerts: List<MembershipAlert>,
+    unreadNotices: List<LibraryNotification>,
+    onOpenCenter: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val headline: String
+    val subline: String
+    val isUrgent: Boolean
+
+    if (unreadNotices.isNotEmpty() && (unreadNotices.first().type == LibraryNotification.TYPE_SEAT_VACATED || alerts.isEmpty())) {
+        val topNotice = unreadNotices.first()
+        isUrgent = topNotice.type == LibraryNotification.TYPE_FEE_DUE ||
+                topNotice.type == LibraryNotification.TYPE_EXPIRED ||
+                topNotice.type == LibraryNotification.TYPE_EXPIRING_TODAY
+        headline = topNotice.title
+        subline = topNotice.message
+    } else {
+        val top = alerts.first()
+        isUrgent = top.severity != AlertSeverity.INFO
+        headline = if (isAdmin) {
+            "🔔 ${alerts.size} Membership / Fee Alert(s) Need Attention"
+        } else {
+            "🔔 ${top.title}"
+        }
+        subline = if (isAdmin) {
+            "${top.student.name} (${top.hallName} #${top.student.seatNumber}): ${top.adminMessage}"
+        } else {
+            top.studentMessage
+        }
+    }
+
+    Card(
+        onClick = onOpenCenter,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .bouncyPressScale()
+            .shadow(6.dp, RoundedCornerShape(16.dp)),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isUrgent) StatusRedLight else Color(0xFFFEF3C7)
+        ),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, if (isUrgent) StatusRed.copy(alpha = 0.5f) else Gold)
+    ) {
+        Row(
+            modifier = Modifier
+                .goldShimmerSweep(
+                    shimmerColor = if (isUrgent) White else Gold,
+                    alpha = 0.20f,
+                    durationMs = 2800
+                )
+                .padding(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(if (isUrgent) StatusRed else GoldDark),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.NotificationsActive, null, tint = White, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isAdmin) "Welcome back, Admin 👋" else "Find Your Perfect Study Seat ✨",
-                    color = White,
-                    fontSize = 17.sp,
+                    headline,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isUrgent) StatusRedDark else NavyBlueDark,
+                    fontSize = 13.sp
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subline,
+                    color = DarkGray,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Tap to view all reminders & take action ➔",
+                    color = if (isUrgent) StatusRedDark else NavyBlue,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.CalendarToday, null, tint = GoldLight, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = currentDate,
-                    color = White.copy(alpha = 0.8f),
-                    fontSize = 12.sp
-                )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Dismiss banner", tint = MediumGray, modifier = Modifier.size(16.dp))
             }
         }
     }
 }
 
 // ─────────────────────────────────────────
-// HALL SLIDES SECTION
+// STUDENT PERSONAL TRACKER & NOTICES
+// ─────────────────────────────────────────
+@Composable
+fun StudentMembershipTrackerCard(
+    linkedStudent: Student?,
+    settings: LibrarySettings,
+    onLinkClick: () -> Unit,
+    onUnlinkClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (linkedStudent == null) {
+        Card(
+            onClick = onLinkClick,
+            modifier = modifier.fillMaxWidth().shadow(3.dp, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = White),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Gold.copy(alpha = 0.6f))
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Gold.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Badge, null, tint = GoldDark, modifier = Modifier.size(24.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Track My Seat & Fee Reminders", fontWeight = FontWeight.ExtraBold, color = NavyBlue, fontSize = 14.sp)
+                    Text("Link your phone or seat to receive monthly expiry & due alerts", color = MediumGray, fontSize = 11.sp)
+                }
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = NavyBlue, modifier = Modifier.size(18.dp))
+            }
+        }
+    } else {
+        val hall = HallConfig.getHall(linkedStudent.hallId)
+        val daysLeft = ReminderEngine.getDaysRemaining(linkedStudent)
+        val expiryStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+            .format(Date(ReminderEngine.getExpiryDateMillis(linkedStudent)))
+        val isDueOrExpired = daysLeft <= 0 || linkedStudent.feeStatus == "PENDING"
+        val progress = (daysLeft.coerceIn(0, 30) / 30f)
+
+        Card(
+            modifier = modifier.fillMaxWidth().shadow(4.dp, RoundedCornerShape(18.dp)),
+            colors = CardDefaults.cardColors(containerColor = NavyBlueDark),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, if (isDueOrExpired) StatusRed else Gold)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("MY MEMBERSHIP PASS", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(linkedStudent.name, color = White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("${hall.name} • Seat ${String.format("%02d", linkedStudent.seatNumber)} • ${linkedStudent.shift}", color = White.copy(alpha = 0.8f), fontSize = 12.sp)
+                    }
+                    Surface(
+                        color = if (isDueOrExpired) StatusRed else StatusGreen,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            when {
+                                daysLeft < 0 -> "EXPIRED"
+                                daysLeft == 0 -> "ENDS TODAY"
+                                linkedStudent.feeStatus == "PENDING" -> "FEE DUE"
+                                else -> "$daysLeft DAYS LEFT"
+                            },
+                            color = White, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    color = if (isDueOrExpired) StatusRed else Gold,
+                    trackColor = White.copy(alpha = 0.2f)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Next Due: $expiryStr • ₹${linkedStudent.feeAmount}/mo",
+                        color = White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(
+                        onClick = onUnlinkClick,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    ) {
+                        Text("Switch Seat", color = GoldLight, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StudentNoticesStrip(
+    notices: List<LibraryNotification>,
+    readIds: Set<String>,
+    onViewAll: () -> Unit,
+    onDismissLatest: (LibraryNotification) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val latest = notices.first()
+    Card(
+        onClick = onViewAll,
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = StatusBlueLight),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, StatusBlue.copy(alpha = 0.3f))
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Campaign, null, tint = StatusBlue, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Latest Library Notice", fontWeight = FontWeight.ExtraBold, color = NavyBlue, fontSize = 12.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("See All ➔", color = StatusBlue, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    IconButton(onClick = { onDismissLatest(latest) }, modifier = Modifier.size(24.dp)) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = "Delete notice",
+                            tint = MediumGray,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            Text(latest.title, fontWeight = FontWeight.Bold, color = DarkGray, fontSize = 13.sp)
+            Text(latest.message, color = DarkGray.copy(alpha = 0.85f), fontSize = 11.sp, maxLines = 2)
+        }
+    }
+}
+
+// ─────────────────────────────────────────
+// ADMIN QUICK ACTIONS & REVENUE SNAPSHOT
+// ─────────────────────────────────────────
+@Composable
+fun AdminQuickActionsRow(
+    allStudents: List<Student>,
+    repository: FirestoreRepository,
+    onOpenRevenue: () -> Unit,
+    onViewAllStudents: () -> Unit,
+    onOpenAlerts: () -> Unit,
+    alertCount: Int,
+    modifier: Modifier = Modifier
+) {
+    val collected = allStudents
+        .filter { it.feeStatus == "PAID" && repository.getDaysRemaining(it) >= 0 }
+        .sumOf { it.feeAmount }
+    val pendingDue = allStudents
+        .filter { it.feeStatus == "PENDING" || repository.getDaysRemaining(it) < 0 }
+        .sumOf { it.feeAmount }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Card(
+            onClick = onOpenRevenue,
+            modifier = Modifier.weight(1.3f).shadow(2.dp, RoundedCornerShape(14.dp)),
+            colors = CardDefaults.cardColors(containerColor = White),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, LightGray)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Collected • Due", fontSize = 10.sp, color = MediumGray, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("₹$collected", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = StatusGreenDark)
+                        Text(" / ", fontSize = 12.sp, color = MediumGray)
+                        Text("₹$pendingDue", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = StatusRed)
+                    }
+                }
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = NavyBlue, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        Card(
+            onClick = onViewAllStudents,
+            modifier = Modifier.weight(1f).shadow(2.dp, RoundedCornerShape(14.dp)),
+            colors = CardDefaults.cardColors(containerColor = NavyBlue),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Default.People, null, tint = Gold, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Directory", color = White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────
+// HALL SLIDES SECTION (INCLUDING HALL 5!)
 // ─────────────────────────────────────────
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HallSlidesSection(
     allStudents: List<Student>,
-    repository: FirestoreRepository,
-    isAdmin: Boolean,
     onHallClick: (Int) -> Unit
 ) {
     val halls = HallConfig.halls
     val pagerState = rememberPagerState(pageCount = { halls.size })
+    val scope = rememberCoroutineScope()
 
     Column(modifier = Modifier.padding(vertical = 10.dp)) {
         Row(
@@ -259,28 +1169,70 @@ fun HallSlidesSection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.MeetingRoom, null, tint = NavyBlue, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Study Halls", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = NavyBlue)
+                Text("Study Halls (${halls.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = NavyBlue)
             }
-            Text("Swipe to explore ➔", style = MaterialTheme.typography.labelSmall, color = MediumGray, fontWeight = FontWeight.SemiBold)
+            Text("Tap hall to manage ➔", style = MaterialTheme.typography.labelSmall, color = MediumGray, fontWeight = FontWeight.SemiBold)
         }
 
-        Spacer(Modifier.height(8.dp))
+        val studentsByHall = remember(allStudents) {
+            allStudents.groupBy { it.hallId }.mapValues { (_, list) -> list.distinctBy { it.seatNumber } }
+        }
+
+        // Quick-Jump Pills for all halls
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(halls) { index, hall ->
+                val occupied = studentsByHall[hall.id]?.size ?: 0
+                val free = (hall.totalSeats - occupied).coerceAtLeast(0)
+                val selected = pagerState.currentPage == index
+                FilterChip(
+                    selected = selected,
+                    onClick = {
+                        scope.launch { pagerState.animateScrollToPage(index) }
+                    },
+                    label = {
+                        Text(
+                            "${hall.name} ($free free)",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = NavyBlue,
+                        selectedLabelColor = GoldLight,
+                        containerColor = White,
+                        labelColor = NavyBlue
+                    )
+                )
+            }
+        }
 
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
             contentPadding = PaddingValues(horizontal = 16.dp),
-            pageSpacing = 14.dp
+            pageSpacing = 12.dp
         ) { page ->
             val hall = halls[page]
-            val hallStudents = allStudents.filter { it.hallId == hall.id }
-            val occupiedCount = hallStudents.size
-            val availableCount = hall.totalSeats - occupiedCount
+            val occupiedCount = studentsByHall[hall.id]?.size ?: 0
+            val availableCount = (hall.totalSeats - occupiedCount).coerceAtLeast(0)
+
+            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
+            val absOffset = pageOffset.absoluteValue
 
             HallSlideCard(
                 hall = hall,
                 occupiedCount = occupiedCount,
                 availableCount = availableCount,
-                onClick = { onHallClick(hall.id) }
+                onClick = { onHallClick(hall.id) },
+                modifier = Modifier.graphicsLayer {
+                    val scale = 0.94f + 0.06f * (1f - absOffset)
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 0.78f + 0.22f * (1f - absOffset)
+                }
             )
         }
 
@@ -311,39 +1263,47 @@ fun HallSlidesSection(
 }
 
 // ─────────────────────────────────────────
-// HALL SLIDE CARD (LUXURY GLASS DESIGN)
+// HALL SLIDE CARD
 // ─────────────────────────────────────────
 @Composable
 fun HallSlideCard(
     hall: HallInfo,
     occupiedCount: Int,
     availableCount: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val occupancyRate = if (hall.totalSeats > 0) occupiedCount.toFloat() / hall.totalSeats else 0f
+    val animatedOccupancy by animateFloatAsState(
+        targetValue = occupancyRate,
+        animationSpec = tween(750, easing = FastOutSlowInEasing),
+        label = "hall_progress"
+    )
     val isAC = hall.hasAC
+
+    val radialGlowBrush = remember {
+        Brush.radialGradient(
+            listOf(Color(0xFF1E3A8A).copy(alpha = 0.55f), Color.Transparent),
+            radius = 700f
+        )
+    }
 
     Card(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(210.dp)
-            .shadow(10.dp, RoundedCornerShape(22.dp)),
+            .bouncyPressScale(),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = NavyBlue),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         border = BorderStroke(1.dp, Color(0xFF2A4365))
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Gradient Overlay
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            listOf(Color(0xFF1E3A8A).copy(alpha = 0.6f), Color.Transparent),
-                            radius = 700f
-                        )
-                    )
+                    .background(radialGlowBrush)
             )
 
             Column(
@@ -352,7 +1312,6 @@ fun HallSlideCard(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Header Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -398,7 +1357,6 @@ fun HallSlideCard(
                         }
                     }
 
-                    // Price Badge
                     Surface(
                         color = Gold,
                         shape = RoundedCornerShape(12.dp),
@@ -424,15 +1382,14 @@ fun HallSlideCard(
                     }
                 }
 
-                // Center Seat Metric Counters
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            occupiedCount.toString(),
+                        AnimatedCounterText(
+                            targetValue = occupiedCount,
                             color = White,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 24.sp
@@ -453,8 +1410,8 @@ fun HallSlideCard(
                     )
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            availableCount.toString(),
+                        AnimatedCounterText(
+                            targetValue = availableCount,
                             color = Color(0xFF4ADE80),
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 24.sp
@@ -468,10 +1425,9 @@ fun HallSlideCard(
                     }
                 }
 
-                // Progress Bar & Action CTA
                 Column {
                     LinearProgressIndicator(
-                        progress = { occupancyRate },
+                        progress = { animatedOccupancy },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
@@ -509,7 +1465,7 @@ fun HallSlideCard(
 }
 
 // ─────────────────────────────────────────
-// STATS ROW (3D GRADIENT CARDS)
+// STATS ROW
 // ─────────────────────────────────────────
 @Composable
 fun StatsRow(
@@ -519,9 +1475,12 @@ fun StatsRow(
     modifier: Modifier = Modifier
 ) {
     val totalSeats = HallConfig.totalSeats
-    val occupied = allStudents.size
-    val available = totalSeats - occupied
-    val activeCount = allStudents.count { repository.getStudentStatus(it) == StudentStatus.ACTIVE }
+    val (occupied, available, activeCount) = remember(allStudents) {
+        val occ = allStudents.distinctBy { "${it.hallId}_${it.seatNumber}" }.size
+        val avail = (totalSeats - occ).coerceAtLeast(0)
+        val act = allStudents.count { repository.getStudentStatus(it) == StudentStatus.ACTIVE }
+        Triple(occ, avail, act)
+    }
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -529,37 +1488,37 @@ fun StatsRow(
     ) {
         ModernStatCard(
             label = "Total Capacity",
-            value = totalSeats.toString(),
+            targetValue = totalSeats,
             icon = Icons.Default.Chair,
             accentColor = NavyBlue,
             bgColor = Color(0xFFEEF2F6),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).staggeredEntrance(index = 0, delayStepMs = 60)
         )
         ModernStatCard(
             label = "Available",
-            value = available.toString(),
+            targetValue = available,
             icon = Icons.Default.EventSeat,
             accentColor = StatusGreen,
             bgColor = StatusGreenLight,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).staggeredEntrance(index = 1, delayStepMs = 60)
         )
         if (isAdmin) {
             ModernStatCard(
                 label = "Active Paid",
-                value = activeCount.toString(),
+                targetValue = activeCount,
                 icon = Icons.Default.CheckCircle,
                 accentColor = StatusBlue,
                 bgColor = StatusBlueLight,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).staggeredEntrance(index = 2, delayStepMs = 60)
             )
         } else {
             ModernStatCard(
                 label = "Occupied",
-                value = occupied.toString(),
+                targetValue = occupied,
                 icon = Icons.Default.Person,
                 accentColor = NavyBlue,
                 bgColor = Color(0xFFF1F5F9),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).staggeredEntrance(index = 2, delayStepMs = 60)
             )
         }
     }
@@ -568,7 +1527,7 @@ fun StatsRow(
 @Composable
 fun ModernStatCard(
     label: String,
-    value: String,
+    targetValue: Int,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     accentColor: Color,
     bgColor: Color,
@@ -594,118 +1553,162 @@ fun ModernStatCard(
                 Icon(icon, null, tint = accentColor, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.height(6.dp))
-            Text(value, fontSize = 20.sp, color = DarkGray, fontWeight = FontWeight.ExtraBold)
+            AnimatedCounterText(targetValue = targetValue, fontSize = 20.sp, color = DarkGray, fontWeight = FontWeight.ExtraBold)
             Text(label, fontSize = 10.sp, color = MediumGray, fontWeight = FontWeight.Bold)
         }
     }
 }
 
-// ─────────────────────────────────────────
-// ALERT BANNER (ADMIN ONLY)
-// ─────────────────────────────────────────
 @Composable
-fun AlertBanner(
-    expiringToday: List<Student>,
-    expired: List<Student>,
-    modifier: Modifier = Modifier
+fun SectionTitleRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    title: String
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = StatusRedLight),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.3f))
+    Row(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(StatusRed.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.Warning, null, tint = StatusRed, modifier = Modifier.size(22.dp))
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                if (expired.isNotEmpty()) {
-                    Text(
-                        "${expired.size} student(s) have EXPIRED fees!",
-                        fontWeight = FontWeight.ExtraBold, color = StatusRedDark, fontSize = 13.sp
-                    )
-                }
-                if (expiringToday.isNotEmpty()) {
-                    Text(
-                        "${expiringToday.size} student(s) membership expires TODAY!",
-                        fontWeight = FontWeight.Bold, color = StatusOrange, fontSize = 12.sp
-                    )
-                }
-            }
-        }
+        Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.ExtraBold,
+            color = NavyBlue
+        )
     }
 }
 
 // ─────────────────────────────────────────
-// EXPIRING / EXPIRED STUDENT CARD
+// ADMIN ACTIONABLE ALERT CARD
 // ─────────────────────────────────────────
 @Composable
-fun ExpiringStudentCard(
-    student: Student,
-    repository: FirestoreRepository,
-    isExpired: Boolean,
+fun AdminAlertStudentCard(
+    alert: MembershipAlert,
+    settings: LibrarySettings,
+    onEdit: () -> Unit,
+    onRenew: () -> Unit,
+    onNotifyApp: () -> Unit,
+    onDelete: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val days = repository.getDaysRemaining(student)
-    val hall = HallConfig.getHall(student.hallId)
+    val context = LocalContext.current
     val sdf = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
-    val expiryDateStr = sdf.format(Date(repository.getExpiryDateMillis(student)))
+    val expiryDateStr = sdf.format(Date(alert.expiryDateMillis))
+
+    val (accentColor, bgColor, statusLabel) = when (alert.alertCategory) {
+        "EXPIRED" -> Triple(StatusRed, StatusRedLight, "Expired ${Math.abs(alert.daysRemaining)}d ago")
+        "EXPIRING_TODAY" -> Triple(StatusOrange, StatusOrangeLight, "Ends Today")
+        "EXPIRING_SOON" -> Triple(GoldDark, Color(0xFFFEF3C7), "${alert.daysRemaining}d left")
+        else -> Triple(StatusPurple, StatusPurpleLight, "Fee Pending")
+    }
 
     Card(
-        modifier = modifier.fillMaxWidth().shadow(2.dp, RoundedCornerShape(12.dp)),
+        onClick = onEdit,
+        modifier = modifier
+            .fillMaxWidth()
+            .bouncyPressScale()
+            .shadow(2.dp, RoundedCornerShape(14.dp)),
         colors = CardDefaults.cardColors(containerColor = White),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, if (isExpired) StatusRedLight else StatusOrangeLight)
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, bgColor)
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (isExpired) StatusRedLight else StatusOrangeLight),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    String.format("%02d", student.seatNumber),
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (isExpired) StatusRed else StatusOrange,
-                    fontSize = 16.sp
-                )
-            }
-
-            Spacer(Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(student.name, fontWeight = FontWeight.Bold, color = DarkGray, fontSize = 14.sp)
-                Text("${hall.name} • Seat ${student.seatNumber} • $expiryDateStr", color = MediumGray, fontSize = 12.sp)
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
-                Surface(
-                    color = if (isExpired) StatusRedLight else StatusOrangeLight,
-                    shape = RoundedCornerShape(6.dp)
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(bgColor),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (isExpired) "Expired ${Math.abs(days)}d ago" else "Expires Today",
-                        color = if (isExpired) StatusRed else StatusOrange,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        String.format("%02d", alert.student.seatNumber),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accentColor,
+                        fontSize = 15.sp
                     )
+                }
+
+                Spacer(Modifier.width(10.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(alert.student.name, fontWeight = FontWeight.Bold, color = DarkGray, fontSize = 14.sp)
+                    Text(
+                        "${alert.hallName} • Due $expiryDateStr • ₹${alert.student.feeAmount}",
+                        color = MediumGray, fontSize = 11.sp
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(color = bgColor, shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            statusLabel,
+                            color = accentColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = "Delete alert",
+                            tint = MediumGray,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (alert.student.phone.isNotBlank()) {
+                    FilledTonalButton(
+                        onClick = {
+                            val msg = ReminderEngine.buildWhatsAppFeeReminderText(
+                                student = alert.student,
+                                libraryName = settings.libraryName,
+                                upiId = settings.upiId
+                            )
+                            ContactActions.openWhatsApp(context, alert.student.phone, msg)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusGreenLight),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Chat, null, tint = StatusGreenDark, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("WhatsApp", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = StatusGreenDark)
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = onNotifyApp,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusBlueLight),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.Notifications, null, tint = StatusBlue, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Notify App", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = StatusBlue)
+                }
+
+                FilledTonalButton(
+                    onClick = onRenew,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFFFEF3C7)),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Default.Refresh, null, tint = GoldDark, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Renew", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = GoldDark)
                 }
             }
         }

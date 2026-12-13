@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+
+            <!-- Subtle translucent navy seal inside splash icon mask -->
+            <path
+                android:fillColor="#FF0F1E36"
+                android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z" />
+
+            <!-- Animated Golden Crest Ring -->
+            <path
+                android:name="gold_ring"
+                android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z"
+                android:strokeColor="#FFD4AF37"
+                android:strokeLineCap="round"
+                android:strokeWidth="2.8"
+                android:trimPathEnd="0" />
+
+            <!-- Open Book Emblem -->
+            <group
+                android:name="book_group"
+                android:pivotX="54"
+                android:pivotY="54"
+                android:scaleX="0.6"
+                android:scaleY="0.6">
+                <!-- Left Page -->
+                <path
+                    android:fillColor="#FFF3E5AB"
+                    android:pathData="M52,63 L52,44 C46.5,41.5 39.5,41.5 34.5,43.5 L34.5,61 C39.5,59 46.5,59.5 52,63 Z" />
+                <!-- Right Page -->
+                <path
+                    android:fillColor="#FFD4AF37"
+                    android:pathData="M56,63 L56,44 C61.5,41.5 68.5,41.5 73.5,43.5 L73.5,61 C68.5,59 61.5,59.5 56,63 Z" />
+                <!-- Top Golden Spark -->
+                <path
+                    android:fillColor="#FFD4AF37"
+                    android:pathData="M54,34 L55.8,37.8 L59.6,39.5 L55.8,41.2 L54,45 L52.2,41.2 L48.4,39.5 L52.2,37.8 Z" />
+            </group>
+        </vector>
+    </aapt:attr>
+
+    <target android:name="gold_ring">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="450"
+                android:interpolator="@android:interpolator/fast_out_slow_in"
+                android:propertyName="trimPathEnd"
+                android:valueFrom="0"
+                android:valueTo="1"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+
+    <target android:name="book_group">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="420"
+                    android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="scaleX"
+                    android:valueFrom="0.6"
+                    android:valueTo="1.0"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="420"
+                    android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="scaleY"
+                    android:valueFrom="0.6"
+                    android:valueTo="1.0"
+                    android:valueType="floatType" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

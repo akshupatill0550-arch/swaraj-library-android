@@ -1,33 +1,22 @@
 package com.example.swarajlibrary
 
+import com.example.swarajlibrary.data.AlertSeverity
 import com.example.swarajlibrary.data.HallConfig
+import com.example.swarajlibrary.data.ReminderEngine
 import com.example.swarajlibrary.data.Student
 import com.example.swarajlibrary.data.StudentStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class SwarajLibraryLogicTest {
 
-    // Pure logic helper without calling Android / Firebase dependencies
-    private fun calculateDaysRemaining(student: Student, now: Long = System.currentTimeMillis()): Int {
-        val expiry = student.feeLastPaidDate + TimeUnit.DAYS.toMillis(30)
-        return ((expiry - now) / TimeUnit.DAYS.toMillis(1)).toInt()
-    }
-
-    private fun getStatus(student: Student, now: Long = System.currentTimeMillis()): StudentStatus {
-        val days = calculateDaysRemaining(student, now)
-        return when {
-            days < 0 -> StudentStatus.EXPIRED
-            days == 0 -> StudentStatus.EXPIRING_TODAY
-            else -> StudentStatus.ACTIVE
-        }
-    }
-
     @Test
     fun testHallSeatCapacities() {
-        assertEquals(3, HallConfig.halls.size)
-        
+        assertEquals(5, HallConfig.halls.size)
+        assertEquals(358, HallConfig.totalSeats)
+
         val hall1 = HallConfig.getHall(1)
         assertEquals(77, hall1.totalSeats)
         assertEquals(800, hall1.monthlyFee)
@@ -39,15 +28,27 @@ class SwarajLibraryLogicTest {
         assertEquals(true, hall2.hasAC)
 
         val hall3 = HallConfig.getHall(3)
-        assertEquals(70, hall3.totalSeats)
-        assertEquals(700, hall3.monthlyFee)
+        assertEquals(84, hall3.totalSeats)
+        assertEquals(800, hall3.monthlyFee)
         assertEquals(false, hall3.hasAC)
+
+        val hall4 = HallConfig.getHall(4)
+        assertEquals("Hall 4", hall4.name)
+        assertEquals(70, hall4.totalSeats)
+        assertEquals(700, hall4.monthlyFee)
+        assertEquals(false, hall4.hasAC)
+
+        val hall5 = HallConfig.getHall(5)
+        assertEquals("Hall 5", hall5.name)
+        assertEquals(54, hall5.totalSeats)
+        assertEquals(800, hall5.monthlyFee)
+        assertEquals(false, hall5.hasAC)
     }
 
     @Test
     fun testStudentExpiryCalculation() {
-        val now = System.currentTimeMillis()
-        
+        val now = ReminderEngine.toMidnight(System.currentTimeMillis())
+
         // 1. Active student joined 10 days ago (20 days remaining)
         val activeStudent = Student(
             id = "test1",
@@ -57,9 +58,8 @@ class SwarajLibraryLogicTest {
             seatNumber = 5,
             feeLastPaidDate = now - TimeUnit.DAYS.toMillis(10)
         )
-        val daysLeft = calculateDaysRemaining(activeStudent, now)
-        assertEquals(20, daysLeft)
-        assertEquals(StudentStatus.ACTIVE, getStatus(activeStudent, now))
+        assertEquals(20, ReminderEngine.getDaysRemaining(activeStudent, now))
+        assertEquals(StudentStatus.ACTIVE, ReminderEngine.getStudentStatus(activeStudent, now))
 
         // 2. Student completed 30 days today (0 days remaining)
         val expiringStudent = Student(
@@ -70,21 +70,30 @@ class SwarajLibraryLogicTest {
             seatNumber = 12,
             feeLastPaidDate = now - TimeUnit.DAYS.toMillis(30)
         )
-        val expiringDays = calculateDaysRemaining(expiringStudent, now)
-        assertEquals(0, expiringDays)
-        assertEquals(StudentStatus.EXPIRING_TODAY, getStatus(expiringStudent, now))
+        assertEquals(0, ReminderEngine.getDaysRemaining(expiringStudent, now))
+        assertEquals(StudentStatus.EXPIRING_TODAY, ReminderEngine.getStudentStatus(expiringStudent, now))
 
         // 3. Expired student joined 35 days ago (-5 days)
         val expiredStudent = Student(
             id = "test3",
             name = "Pooja Deshmukh",
             phone = "9876543212",
-            hallId = 3,
+            hallId = 5,
             seatNumber = 20,
             feeLastPaidDate = now - TimeUnit.DAYS.toMillis(35)
         )
-        val expiredDays = calculateDaysRemaining(expiredStudent, now)
-        assertEquals(-5, expiredDays)
-        assertEquals(StudentStatus.EXPIRED, getStatus(expiredStudent, now))
+        assertEquals(-5, ReminderEngine.getDaysRemaining(expiredStudent, now))
+        assertEquals(StudentStatus.EXPIRED, ReminderEngine.getStudentStatus(expiredStudent, now))
+
+        val alerts = ReminderEngine.generateAlerts(
+            listOf(activeStudent, expiringStudent, expiredStudent),
+            reminderDaysBefore = 3,
+            nowMillis = now
+        )
+        assertEquals(2, alerts.size)
+        assertEquals(AlertSeverity.CRITICAL, alerts[0].severity)
+        assertEquals("EXPIRED", alerts[0].alertCategory)
+        assertEquals(AlertSeverity.WARNING, alerts[1].severity)
+        assertTrue(alerts[1].adminMessage.contains("Seat 12"))
     }
 }

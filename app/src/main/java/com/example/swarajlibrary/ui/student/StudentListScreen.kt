@@ -1,17 +1,18 @@
 package com.example.swarajlibrary.ui.student
 
-import android.content.Intent
-import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,13 +26,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.swarajlibrary.data.FirestoreRepository
-import com.example.swarajlibrary.data.HallConfig
-import com.example.swarajlibrary.data.Student
-import com.example.swarajlibrary.data.StudentStatus
+import com.example.swarajlibrary.data.*
 import com.example.swarajlibrary.theme.*
-import java.text.SimpleDateFormat
-import java.util.*
+import com.example.swarajlibrary.ui.animations.*
+import com.example.swarajlibrary.ui.common.ContactActions
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,22 +39,37 @@ fun StudentListScreen(
     onBack: () -> Unit,
     onEditStudent: (Student) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val allStudents by repository.getAllStudents().collectAsState(initial = emptyList())
+    val settings by repository.getLibrarySettingsFlow().collectAsState(initial = LibrarySettings())
+
     var searchQuery by remember { mutableStateOf("") }
-    var selectedHallFilter by remember { mutableStateOf(0) } // 0 = All
+    var selectedHallFilter by remember { mutableIntStateOf(0) } // 0 = All
     var selectedStatusFilter by remember { mutableStateOf("All") }
 
-    val filtered = allStudents.filter { student ->
-        val matchesSearch = searchQuery.isBlank() ||
-                student.name.contains(searchQuery, ignoreCase = true) ||
-                student.phone.contains(searchQuery)
-        val matchesHall = selectedHallFilter == 0 || student.hallId == selectedHallFilter
-        val status = repository.getStudentStatus(student)
-        val matchesStatus = selectedStatusFilter == "All" ||
-                (selectedStatusFilter == "Active" && status == StudentStatus.ACTIVE) ||
-                (selectedStatusFilter == "Expiring" && status == StudentStatus.EXPIRING_TODAY) ||
-                (selectedStatusFilter == "Expired" && status == StudentStatus.EXPIRED)
-        matchesSearch && matchesHall && matchesStatus
+    val filtered = remember(allStudents, searchQuery, selectedHallFilter, selectedStatusFilter) {
+        val q = searchQuery.trim()
+        allStudents.filter { student ->
+            val seatFormatted = String.format("%02d", student.seatNumber)
+            val matchesSearch = q.isBlank() ||
+                    student.name.contains(q, ignoreCase = true) ||
+                    student.phone.contains(q) ||
+                    student.seatNumber.toString() == q ||
+                    seatFormatted.contains(q) ||
+                    student.examGoal.contains(q, ignoreCase = true)
+            val matchesHall = selectedHallFilter == 0 || student.hallId == selectedHallFilter
+            val status = repository.getStudentStatus(student)
+            val matchesStatus = when (selectedStatusFilter) {
+                "Active" -> status == StudentStatus.ACTIVE && student.feeStatus == "PAID"
+                "Expiring Soon" -> status == StudentStatus.EXPIRING_SOON
+                "Ending Today" -> status == StudentStatus.EXPIRING_TODAY
+                "Expired" -> status == StudentStatus.EXPIRED
+                "Fee Pending" -> student.feeStatus == "PENDING"
+                else -> true
+            }
+            matchesSearch && matchesHall && matchesStatus
+        }.sortedWith(compareBy<Student> { repository.getDaysRemaining(it) }.thenBy { it.hallId }.thenBy { it.seatNumber })
     }
 
     Scaffold(
@@ -65,7 +79,7 @@ fun StudentListScreen(
                     Column {
                         Text("Student Directory", color = White, fontWeight = FontWeight.ExtraBold)
                         Text(
-                            "${allStudents.size} registered students",
+                            "${allStudents.size} registered students across ${HallConfig.halls.size} halls",
                             color = GoldLight,
                             fontSize = 11.sp
                         )
@@ -90,7 +104,7 @@ fun StudentListScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search by name, phone or seat...") },
+                placeholder = { Text("Search by name, phone, seat or exam...") },
                 leadingIcon = { Icon(Icons.Default.Search, null, tint = NavyBlue) },
                 trailingIcon = {
                     if (searchQuery.isNotBlank()) {
@@ -112,7 +126,7 @@ fun StudentListScreen(
                 )
             )
 
-            // Hall filter chips
+            // Hall filter chips (now includes Hall 5!)
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -148,11 +162,13 @@ fun StudentListScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(listOf("All", "Active", "Expiring", "Expired")) { status ->
+                items(listOf("All", "Active", "Expiring Soon", "Ending Today", "Expired", "Fee Pending")) { status ->
                     val chipColor = when (status) {
                         "Active" -> StatusGreen
-                        "Expiring" -> StatusOrange
+                        "Expiring Soon" -> GoldDark
+                        "Ending Today" -> StatusOrange
                         "Expired" -> StatusRed
+                        "Fee Pending" -> StatusPurple
                         else -> NavyBlue
                     }
                     FilterChip(
@@ -169,7 +185,6 @@ fun StudentListScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Count
             Text(
                 "Showing ${filtered.size} student(s)",
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -196,11 +211,43 @@ fun StudentListScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(filtered) { student ->
+                    itemsIndexed(filtered, key = { _, it -> it.id }) { _, student ->
                         ModernStudentListItem(
                             student = student,
                             repository = repository,
-                            onClick = { onEditStudent(student) }
+                            settings = settings,
+                            modifier = Modifier.animateItem(),
+                            onClick = { onEditStudent(student) },
+                            onSendAppAlert = {
+                                scope.launch {
+                                    try {
+                                        val hall = HallConfig.getHall(student.hallId)
+                                        val days = repository.getDaysRemaining(student)
+                                        val msg = when {
+                                            days < 0 -> "Your monthly membership for ${hall.name}, Seat ${String.format("%02d", student.seatNumber)} expired ${Math.abs(days)} day(s) ago. Fee ₹${student.feeAmount} is due."
+                                            days == 0 -> "Reminder: Your monthly membership for ${hall.name}, Seat ${String.format("%02d", student.seatNumber)} ends TODAY. Fee ₹${student.feeAmount}."
+                                            else -> "Reminder from ${settings.libraryName}: ${hall.name}, Seat ${String.format("%02d", student.seatNumber)} ($days days left). Monthly fee: ₹${student.feeAmount}."
+                                        }
+                                        repository.sendNotification(
+                                            LibraryNotification(
+                                                title = "Fee & Membership Reminder",
+                                                message = msg,
+                                                type = LibraryNotification.TYPE_FEE_DUE,
+                                                targetRole = LibraryNotification.ROLE_STUDENT,
+                                                targetStudentId = student.id,
+                                                targetStudentName = student.name,
+                                                targetPhone = student.phone,
+                                                hallId = student.hallId,
+                                                seatNumber = student.seatNumber,
+                                                feeAmount = student.feeAmount
+                                            )
+                                        )
+                                        Toast.makeText(context, "Reminder sent to ${student.name}'s app!", Toast.LENGTH_SHORT).show()
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
                         )
                     }
                     item { Spacer(Modifier.height(20.dp)) }
@@ -214,7 +261,10 @@ fun StudentListScreen(
 fun ModernStudentListItem(
     student: Student,
     repository: FirestoreRepository,
-    onClick: () -> Unit
+    settings: LibrarySettings,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onSendAppAlert: () -> Unit
 ) {
     val context = LocalContext.current
     val hall = HallConfig.getHall(student.hallId)
@@ -241,26 +291,23 @@ fun ModernStudentListItem(
     }
 
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .shadow(3.dp, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = White),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LightGray)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Avatar with Gradient
                 Box(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(listOf(NavyBlue, Color(0xFF1E3A8A)))
-                        ),
+                        .background(Brush.linearGradient(listOf(NavyBlue, Color(0xFF1E3A8A)))),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -273,7 +320,6 @@ fun ModernStudentListItem(
 
                 Spacer(Modifier.width(12.dp))
 
-                // Student Info
                 Column(Modifier.weight(1f)) {
                     Text(student.name, fontWeight = FontWeight.ExtraBold, color = DarkGray, fontSize = 15.sp)
                     Row(
@@ -292,15 +338,17 @@ fun ModernStudentListItem(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
+                        if (student.shift.isNotBlank()) {
+                            Text(student.shift, fontSize = 10.sp, color = MediumGray, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    if (student.examGoal.isNotBlank()) {
+                        Text("Goal: ${student.examGoal}", fontSize = 10.sp, color = StatusBlue, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
-                // Status Badge & Fee
                 Column(horizontalAlignment = Alignment.End) {
-                    Surface(
-                        color = statusBgColor,
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
+                    Surface(color = statusBgColor, shape = RoundedCornerShape(6.dp)) {
                         Text(
                             statusText,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -315,7 +363,7 @@ fun ModernStudentListItem(
                         shape = RoundedCornerShape(4.dp)
                     ) {
                         Text(
-                            if (student.feeStatus == "PAID") "✅ PAID" else "⏳ PENDING",
+                            if (student.feeStatus == "PAID") "✅ PAID (${student.paymentMode})" else "⏳ PENDING",
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -327,7 +375,6 @@ fun ModernStudentListItem(
 
             HorizontalDivider(color = LightGray.copy(alpha = 0.5f))
 
-            // Action Row: Phone Call & WhatsApp Shortcuts
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -340,22 +387,31 @@ fun ModernStudentListItem(
                     fontSize = 12.sp
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        onClick = onSendAppAlert,
+                        color = Color(0xFFFEF3C7),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Icon(Icons.Default.Notifications, null, tint = GoldDark, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Remind", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GoldDark)
+                        }
+                    }
+
                     if (student.phone.isNotBlank()) {
-                        // Phone Call Button
                         Surface(
-                            onClick = {
-                                try {
-                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${student.phone}"))
-                                    context.startActivity(intent)
-                                } catch (e: Exception) { e.printStackTrace() }
-                            },
+                            onClick = { ContactActions.dialPhone(context, student.phone) },
                             color = StatusBlueLight,
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             ) {
                                 Icon(Icons.Default.Phone, null, tint = StatusBlue, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -363,24 +419,23 @@ fun ModernStudentListItem(
                             }
                         }
 
-                        // WhatsApp Button
                         Surface(
                             onClick = {
-                                try {
-                                    val cleanPhone = student.phone.replace("+", "").replace(" ", "").trim()
-                                    val formatted = if (cleanPhone.length == 10) "91$cleanPhone" else cleanPhone
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$formatted"))
-                                    context.startActivity(intent)
-                                } catch (e: Exception) { e.printStackTrace() }
+                                val msg = ReminderEngine.buildWhatsAppFeeReminderText(
+                                    student = student,
+                                    libraryName = settings.libraryName,
+                                    upiId = settings.upiId
+                                )
+                                ContactActions.openWhatsApp(context, student.phone, msg)
                             },
                             color = StatusGreenLight,
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             ) {
-                                Icon(Icons.Default.Chat, null, tint = StatusGreenDark, modifier = Modifier.size(13.dp))
+                                Icon(Icons.AutoMirrored.Filled.Chat, null, tint = StatusGreenDark, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("WhatsApp", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StatusGreenDark)
                             }

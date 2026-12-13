@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <style name="Theme.SwarajLibrary" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#080F1E</item>
+        <item name="android:navigationBarColor">#080F1E</item>
+        <item name="android:windowBackground">#080F1E</item>
+    </style>
 
-    <style name="Theme.SwarajLibrary" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.SwarajLibrary.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#080F1E</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_swaraj_splash</item>
+        <item name="windowSplashScreenAnimationDuration">250</item>
+        <item name="postSplashScreenTheme">@style/Theme.SwarajLibrary</item>
+    </style>
 </resources>

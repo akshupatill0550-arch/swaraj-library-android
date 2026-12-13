@@ -1,17 +1,35 @@
 package com.example.swarajlibrary.ui.hall
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,16 +37,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.swarajlibrary.data.FirestoreRepository
 import com.example.swarajlibrary.data.HallConfig
+import com.example.swarajlibrary.data.LibrarySettings
 import com.example.swarajlibrary.data.Student
 import com.example.swarajlibrary.theme.*
+import com.example.swarajlibrary.ui.animations.*
+import com.example.swarajlibrary.ui.common.ContactActions
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,11 +62,50 @@ fun HallScreen(
     onSeatClick: (hallId: Int, seatNumber: Int, studentId: String?) -> Unit,
     onBack: () -> Unit
 ) {
-    val hall = HallConfig.getHall(hallId)
+    val context = LocalContext.current
+    val hall = remember(hallId) { HallConfig.getHall(hallId) }
     val students by repository.getStudentsByHall(hallId).collectAsState(initial = emptyList())
-    val seatMap = students.associateBy { it.seatNumber }
+    val settings by repository.getLibrarySettingsFlow().collectAsState(initial = LibrarySettings())
+    val syncState by repository.syncState.collectAsState()
+    val seatMap = remember(students) { students.associateBy { it.seatNumber } }
+
+    var previousOccupiedSeats by remember { mutableStateOf<Set<Int>?>(null) }
+    var newlyVacatedSeats by remember { mutableStateOf<List<Int>>(emptyList()) }
+
+    LaunchedEffect(seatMap) {
+        val currentOccupied = seatMap.keys.toSet()
+        val prev = previousOccupiedSeats
+        if (prev != null) {
+            val freed = prev.filter { !currentOccupied.contains(it) }.sorted()
+            if (freed.isNotEmpty()) {
+                newlyVacatedSeats = freed
+            }
+        }
+        previousOccupiedSeats = currentOccupied
+    }
 
     var selectedSeatForStudent by remember { mutableStateOf<Int?>(null) }
+    var seatFilter by remember { mutableStateOf("All") }
+
+    val filterOptions = remember(isAdmin) {
+        if (isAdmin) {
+            listOf("All", "Vacant", "Occupied", "Due / Expiring")
+        } else {
+            listOf("All", "Vacant", "Occupied")
+        }
+    }
+
+    val displayedSeats = remember(seatMap, seatFilter, hall.totalSeats, isAdmin, settings.reminderDaysBefore) {
+        (1..hall.totalSeats).filter { seatNum ->
+            val st = seatMap[seatNum]
+            when (seatFilter) {
+                "Vacant" -> st == null
+                "Occupied" -> st != null
+                "Due / Expiring" -> st != null && (st.feeStatus == "PENDING" || repository.getDaysRemaining(st) <= settings.reminderDaysBefore)
+                else -> true
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -94,7 +156,7 @@ fun HallScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shadowElevation = 2.dp
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -104,10 +166,16 @@ fun HallScreen(
                             Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(NavyBlue))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "Occupied: ${students.size}",
+                                "Occupied: ",
                                 fontSize = 13.sp,
                                 color = NavyBlue,
                                 fontWeight = FontWeight.Bold
+                            )
+                            AnimatedCounterText(
+                                targetValue = seatMap.size,
+                                color = NavyBlue,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
 
@@ -115,71 +183,144 @@ fun HallScreen(
                             Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(StatusGreen))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "Available: ${hall.totalSeats - students.size}",
+                                "Available: ",
                                 fontSize = 13.sp,
                                 color = StatusGreen,
                                 fontWeight = FontWeight.Bold
                             )
+                            AnimatedCounterText(
+                                targetValue = (hall.totalSeats - seatMap.size).coerceAtLeast(0),
+                                color = StatusGreen,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
                         }
 
-                        Surface(
-                            color = Gold.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                "${((students.size.toFloat() / hall.totalSeats) * 100).toInt()}% Full",
-                                color = GoldDark,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        if (syncState.errorMessage != null) {
+                            Surface(
+                                color = StatusRedLight,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    "Sync Err",
+                                    color = StatusRed,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else {
+                            CircularOccupancyGauge(
+                                progress = if (hall.totalSeats > 0) seatMap.size.toFloat() / hall.totalSeats else 0f,
+                                color = Gold,
+                                size = 40.dp,
+                                strokeWidth = 4.5.dp,
+                                labelColor = NavyBlue
                             )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = newlyVacatedSeats.isNotEmpty(),
+                        enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(tween(260)),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(8.dp))
+                            Surface(
+                                color = StatusGreenLight,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    LivePulseBeacon(color = StatusGreenDark, dotSize = 7.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "Seat ${newlyVacatedSeats.joinToString(", ") { String.format("%02d", it) }} just vacated & synced as empty!",
+                                        color = StatusGreenDark,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                     }
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Legend
+                    // Legend (fixed DarkGray text on White surface!)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ModernLegendItem(color = SeatAvailable, label = "Available", borderColor = SeatAvailableBorder)
-                        ModernLegendItem(color = SeatOccupied, label = "Occupied", textColor = White)
+                        ModernLegendItem(color = SeatAvailable, label = "Available", borderColor = SeatAvailableBorder, textColor = DarkGray)
+                        ModernLegendItem(color = SeatOccupied, label = "Occupied", textColor = DarkGray)
                         if (isAdmin) {
-                            ModernLegendItem(color = SeatExpiringSoon, label = "2d Left", textColor = White)
-                            ModernLegendItem(color = SeatPending, label = "Pending", textColor = White)
-                            ModernLegendItem(color = SeatExpired, label = "Expired", textColor = White)
+                            ModernLegendItem(color = SeatExpiringSoon, label = "Soon", textColor = DarkGray)
+                            ModernLegendItem(color = SeatPending, label = "Pending", textColor = DarkGray)
+                            ModernLegendItem(color = SeatExpired, label = "Expired", textColor = DarkGray)
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    // Seat Filter Chips
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(filterOptions) { option ->
+                            FilterChip(
+                                selected = seatFilter == option,
+                                onClick = { seatFilter = option },
+                                label = { Text(option, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = NavyBlue,
+                                    selectedLabelColor = White
+                                )
+                            )
                         }
                     }
                 }
             }
 
             // ── Seat Grid ──
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(5),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 14.dp),
-                contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items((1..hall.totalSeats).toList()) { seatNum ->
-                    val student = seatMap[seatNum]
-                    ModernSeatCell(
-                        seatNumber = seatNum,
-                        student = student,
-                        isAdmin = isAdmin,
-                        repository = repository,
-                        onClick = {
-                            if (isAdmin) {
-                                onSeatClick(hallId, seatNum, student?.id)
-                            } else {
-                                selectedSeatForStudent = seatNum
+            if (displayedSeats.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.EventSeat, null, tint = LightGray, modifier = Modifier.size(56.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text("No seats match '$seatFilter'", color = MediumGray, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(5),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp),
+                    contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(displayedSeats, key = { it }) { seatNum ->
+                        val student = seatMap[seatNum]
+                        ModernSeatCell(
+                            seatNumber = seatNum,
+                            student = student,
+                            isAdmin = isAdmin,
+                            isNewlyVacated = seatNum in newlyVacatedSeats,
+                            repository = repository,
+                            onClick = {
+                                if (isAdmin) {
+                                    onSeatClick(hallId, seatNum, student?.id)
+                                } else {
+                                    selectedSeatForStudent = seatNum
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -263,13 +404,28 @@ fun HallScreen(
                         }
                     }
 
-                    // Amenities list
                     Text("Included Amenities:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DarkGray)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AmenityRow("⚡ High Speed 5G WiFi & Mobile Charging")
                         AmenityRow("💡 Ergonomic Desk with LED Reading Light")
                         AmenityRow("💧 Pure Filtered Drinking Water")
                         AmenityRow("🤫 Silent & Distraction-Free Study Zone")
+                    }
+
+                    if (!isOccupied && settings.adminPhone.isNotBlank()) {
+                        FilledTonalButton(
+                            onClick = {
+                                val inquiry = "Hello, I want to book *${hall.name}, Seat ${String.format("%02d", seatNum)}* (₹${hall.monthlyFee}/mo) at ${settings.libraryName}. Is it free?"
+                                ContactActions.openWhatsApp(context, settings.adminPhone, inquiry)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusGreenLight),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Chat, null, tint = StatusGreenDark, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Book / Inquire on WhatsApp", color = StatusGreenDark, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
                     }
                 }
             },
@@ -301,42 +457,57 @@ fun ModernSeatCell(
     seatNumber: Int,
     student: Student?,
     isAdmin: Boolean,
+    isNewlyVacated: Boolean = false,
     repository: FirestoreRepository,
     onClick: () -> Unit
 ) {
-    val bgColor: Color
-    val textColor: Color
-    val borderColor: Color
-
-    if (student == null) {
-        bgColor = SeatAvailable
-        textColor = SeatAvailableText
-        borderColor = SeatAvailableBorder
-    } else {
-        if (isAdmin) {
+    val (bgColor, textColor, borderColor) = remember(student, isAdmin, isNewlyVacated) {
+        if (student == null) {
+            Triple(
+                if (isNewlyVacated) StatusGreenLight else SeatAvailable,
+                if (isNewlyVacated) StatusGreenDark else SeatAvailableText,
+                if (isNewlyVacated) StatusGreen else SeatAvailableBorder
+            )
+        } else if (isAdmin) {
             val days = repository.getDaysRemaining(student)
             val isPending = student.feeStatus == "PENDING"
             when {
-                isPending -> { bgColor = SeatPending; textColor = White; borderColor = SeatPending }
-                days < 0 -> { bgColor = SeatExpired; textColor = White; borderColor = SeatExpired }
-                days == 0 -> { bgColor = SeatExpiring; textColor = White; borderColor = SeatExpiring }
-                days <= 2 -> { bgColor = SeatExpiringSoon; textColor = White; borderColor = SeatExpiringSoon }
-                else -> { bgColor = SeatOccupied; textColor = White; borderColor = SeatOccupiedBorder }
+                isPending -> Triple(SeatPending, White, SeatPending)
+                days < 0 -> Triple(SeatExpired, White, SeatExpired)
+                days == 0 -> Triple(SeatExpiring, White, SeatExpiring)
+                days <= 2 -> Triple(SeatExpiringSoon, White, SeatExpiringSoon)
+                else -> Triple(SeatOccupied, White, SeatOccupiedBorder)
             }
         } else {
-            bgColor = SeatOccupied
-            textColor = White
-            borderColor = SeatOccupiedBorder
+            Triple(SeatOccupied, White, SeatOccupiedBorder)
         }
     }
+
+    val pulseScale = if (isNewlyVacated) {
+        val inf = rememberInfiniteTransition(label = "vacated_seat_pulse")
+        val p by inf.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.05f,
+            animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "vacated_scale"
+        )
+        p
+    } else 1f
 
     Box(
         modifier = Modifier
             .aspectRatio(1f)
-            .shadow(2.dp, RoundedCornerShape(12.dp))
+            .then(
+                if (isNewlyVacated) {
+                    Modifier.graphicsLayer {
+                        scaleX = pulseScale
+                        scaleY = pulseScale
+                    }
+                } else Modifier
+            )
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .border(if (isNewlyVacated) 2.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -351,9 +522,12 @@ fun ModernSeatCell(
                 fontSize = 15.sp,
                 textAlign = TextAlign.Center
             )
-            if (student != null && !isAdmin) {
+            if (student != null) {
                 Spacer(Modifier.height(2.dp))
                 Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Gold))
+            } else if (isNewlyVacated) {
+                Spacer(Modifier.height(2.dp))
+                Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(StatusGreenDark))
             }
         }
     }

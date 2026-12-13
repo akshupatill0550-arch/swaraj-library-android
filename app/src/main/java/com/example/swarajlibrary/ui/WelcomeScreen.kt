@@ -4,7 +4,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,136 +15,66 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.swarajlibrary.data.HallConfig
 import com.example.swarajlibrary.theme.*
-import kotlinx.coroutines.delay
+import com.example.swarajlibrary.ui.animations.*
 
 @Composable
 fun WelcomeScreen(
     onStudentClick: () -> Unit,
     onAdminClick: () -> Unit
 ) {
-    var startAnimation by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        delay(100)
-        startAnimation = true
-    }
-
-    // Infinite breathing glow animation
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.08f,
+    val infiniteTransition = rememberInfiniteTransition(label = "welcome_motion")
+    val arrowNudge by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 4f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
+            animation = tween(900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "pulse_scale"
-    )
-    val glowAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.55f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glow_alpha"
+        label = "arrow_nudge"
     )
 
-    val logoScale by animateFloatAsState(
-        targetValue = if (startAnimation) 1f else 0.3f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "logoScale"
-    )
+    Box(modifier = Modifier.fillMaxSize()) {
+        AuroraCanvasBackground(
+            modifier = Modifier.fillMaxSize(),
+            intense = false,
+            showParticles = true
+        )
 
-    val contentAlpha by animateFloatAsState(
-        targetValue = if (startAnimation) 1f else 0f,
-        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
-        label = "contentAlpha"
-    )
-
-    val cardOffsetY by animateDpAsState(
-        targetValue = if (startAnimation) 0.dp else 40.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "cardOffsetY"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(NavyBlueDark, NavyBlue, NavyBlueLight)
-                )
-            ),
-        contentAlignment = Alignment.Center
-    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 24.dp, vertical = 36.dp)
-                .alpha(contentAlpha)
         ) {
             // ── Top Header Section ──
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(top = 16.dp)
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .staggeredEntrance(index = 0, delayStepMs = 50)
             ) {
-                // Animated Glowing Emblem
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(110.dp)
-                ) {
-                    // Outer glow circle
-                    Box(
-                        modifier = Modifier
-                            .scale(pulseScale)
-                            .size(105.dp)
-                            .clip(CircleShape)
-                            .background(Gold.copy(alpha = glowAlpha))
+                FloatingHeroEmblem(size = 114.dp, accentColor = Gold) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.MenuBook,
+                        contentDescription = null,
+                        tint = Gold,
+                        modifier = Modifier.size(44.dp)
                     )
-                    // Main badge circle
-                    Box(
-                        modifier = Modifier
-                            .scale(logoScale)
-                            .size(86.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(listOf(Color(0xFF1E293B), NavyBlueDark))
-                            )
-                            .border(2.dp, Gold, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.MenuBook,
-                            contentDescription = null,
-                            tint = Gold,
-                            modifier = Modifier.size(44.dp)
-                        )
-                    }
                 }
 
                 Spacer(Modifier.height(16.dp))
 
-                // App Brand Title
                 Text(
                     "SWARAJ LIBRARY",
                     color = White,
@@ -153,11 +82,12 @@ fun WelcomeScreen(
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 2.sp
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Surface(
                     color = Gold.copy(alpha = 0.15f),
                     shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, Gold.copy(alpha = 0.4f))
+                    border = BorderStroke(1.dp, Gold.copy(alpha = 0.4f)),
+                    modifier = Modifier.goldShimmerSweep(alpha = 0.20f)
                 ) {
                     Text(
                         "PREMIUM STUDY SPACES • LIVE SEAT SYSTEM",
@@ -165,36 +95,48 @@ fun WelcomeScreen(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.5.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
             }
 
-            // ── Feature Badges Row ──
+            // ── Staggered Feature Badges Row ──
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center
             ) {
-                FeatureBadge(icon = Icons.Default.Bolt, label = "Instant Sync")
+                FeatureBadge(
+                    icon = Icons.Default.NotificationsActive,
+                    label = "Fee Alerts",
+                    modifier = Modifier.staggeredEntrance(index = 1, delayStepMs = 70)
+                )
                 Spacer(Modifier.width(8.dp))
-                FeatureBadge(icon = Icons.Default.AcUnit, label = "AC & Non-AC")
+                FeatureBadge(
+                    icon = Icons.Default.AcUnit,
+                    label = "${HallConfig.halls.size} Halls",
+                    modifier = Modifier.staggeredEntrance(index = 2, delayStepMs = 70)
+                )
                 Spacer(Modifier.width(8.dp))
-                FeatureBadge(icon = Icons.Default.EventSeat, label = "220 Seats")
+                FeatureBadge(
+                    icon = Icons.Default.EventSeat,
+                    label = "${HallConfig.totalSeats} Seats",
+                    modifier = Modifier.staggeredEntrance(index = 3, delayStepMs = 70)
+                )
             }
 
             // ── Access Cards Section ──
             Column(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .offset(y = cardOffsetY)
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     "Choose Portal:",
-                    color = White.copy(alpha = 0.8f),
+                    color = White.copy(alpha = 0.85f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 4.dp)
+                    modifier = Modifier
+                        .padding(start = 4.dp)
+                        .staggeredEntrance(index = 3, delayStepMs = 60)
                 )
 
                 // Student Portal Card
@@ -202,14 +144,17 @@ fun WelcomeScreen(
                     onClick = onStudentClick,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(8.dp, RoundedCornerShape(18.dp)),
+                        .staggeredEntrance(index = 4, delayStepMs = 65)
+                        .bouncyPressScale()
+                        .shadow(10.dp, RoundedCornerShape(18.dp)),
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = White),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f))
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .goldShimmerSweep(shimmerColor = StatusBlue, alpha = 0.08f, durationMs = 4000)
                             .padding(18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -237,7 +182,14 @@ fun WelcomeScreen(
                                 .background(OffWhite),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = NavyBlue, modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                null,
+                                tint = NavyBlue,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer { translationX = arrowNudge * density }
+                            )
                         }
                     }
                 }
@@ -247,14 +199,17 @@ fun WelcomeScreen(
                     onClick = onAdminClick,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(8.dp, RoundedCornerShape(18.dp)),
+                        .staggeredEntrance(index = 5, delayStepMs = 65)
+                        .bouncyPressScale()
+                        .shadow(10.dp, RoundedCornerShape(18.dp)),
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
-                    border = BorderStroke(1.5.dp, Gold.copy(alpha = 0.6f))
+                    border = BorderStroke(1.5.dp, Gold.copy(alpha = 0.65f))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .goldShimmerSweep(shimmerColor = GoldLight, alpha = 0.14f, durationMs = 3400)
                             .padding(18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -282,30 +237,50 @@ fun WelcomeScreen(
                                 .background(Gold),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = NavyBlueDark, modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                null,
+                                tint = NavyBlueDark,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer { translationX = arrowNudge * density }
+                            )
                         }
                     }
                 }
             }
 
-            // ── Footer ──
-            Text(
-                "🔒 Secure Firebase Real-Time Cloud Sync",
-                color = White.copy(alpha = 0.45f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center
-            )
+            // ── Live Cloud Sync Footer ──
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.staggeredEntrance(index = 6, delayStepMs = 60)
+            ) {
+                LivePulseBeacon(color = Color(0xFF4ADE80), dotSize = 6.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Secure Firebase Real-Time Cloud Sync",
+                    color = White.copy(alpha = 0.65f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
 
 @Composable
-fun FeatureBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String) {
+fun FeatureBadge(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    modifier: Modifier = Modifier
+) {
     Surface(
-        color = White.copy(alpha = 0.08f),
+        modifier = modifier,
+        color = White.copy(alpha = 0.09f),
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(0.5.dp, White.copy(alpha = 0.2f))
+        border = BorderStroke(0.6.dp, White.copy(alpha = 0.22f))
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +288,7 @@ fun FeatureBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, label: S
         ) {
             Icon(icon, null, tint = Gold, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(4.dp))
-            Text(label, color = White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Text(label, color = White.copy(alpha = 0.92f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

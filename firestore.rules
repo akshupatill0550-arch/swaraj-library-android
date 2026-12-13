@@ -1,20 +1,340 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following Cloud Firestore structures:
+//
+// Collection: students
+// Document ID: Auto-generated Firestore document ID ({studentId})
+// Access: Public read (for live seat availability & Student Portal seat linking);
+//         Strict allowlisted Admin write only (two authorized Email/Password accounts).
+// Fields:
+//   - name: string (required, 1..120 chars) - Student full name
+//   - phone: string (optional, 0..20 chars) - Student contact / WhatsApp number
+//   - hallId: int (required, 1..100) - Study hall identifier (e.g., 1, 2, 3, 5)
+//   - seatNumber: int (required, 1..500) - Assigned seat number within the hall
+//   - admissionDate: int (optional, 0..4102444800000) - Admission epoch millis
+//   - feeLastPaidDate: int (optional, 0..4102444800000) - Last fee payment epoch millis
+//   - notes: string (optional, 0..1000 chars) - Admin notes
+//   - feeAmount: int (optional, 0..100000) - Monthly fee amount in INR
+//   - feeStatus: string (required, 'PAID' | 'PENDING') - Fee payment status
+//   - shift: string (optional, 0..50 chars) - Study shift (e.g., Full Day, Morning)
+//   - paymentMode: string (optional, 0..30 chars) - Payment mode (e.g., Cash, UPI, Card)
+//   - examGoal: string (optional, 0..150 chars) - Student exam preparation goal
+//
+// Collection: notifications
+// Document ID: Auto-generated Firestore document ID ({notificationId})
+// Access: Public read (for Student Portal broadcasts & seat-vacated notices);
+//         Strict allowlisted Admin create/update/delete only.
+// Fields:
+//   - title: string (required, 1..150 chars) - Notification headline
+//   - message: string (required, 1..2000 chars) - Notification body
+//   - type: string (optional, 'FEE_DUE' | 'EXPIRING_SOON' | 'EXPIRING_TODAY' | 'EXPIRED' | 'NOTICE' | 'SEAT_VACATED')
+//   - targetRole: string (required, 'ADMIN' | 'STUDENT' | 'ALL') - Audience role
+//   - targetStudentId: string (optional, 0..128 chars) - Target student doc ID
+//   - targetStudentName: string (optional, 0..120 chars) - Target student display name
+//   - targetPhone: string (optional, 0..20 chars) - Target student phone
+//   - hallId: int (optional, 0..100) - Hall ID (0 for general broadcasts)
+//   - seatNumber: int (optional, 0..500) - Seat number (0 for general broadcasts)
+//   - feeAmount: int (optional, 0..100000) - Fee amount mentioned in reminder
+//   - createdAt: int (required, immutable after create, 1..4102444800000) - Creation epoch millis
+//
+// Collection: payments
+// Document ID: Auto-generated Firestore document ID ({paymentId})
+// Access: Strictly Admin-only read/write.
+// Fields:
+//   - studentId: string (optional, 0..128 chars) - Linked student doc ID
+//   - studentName: string (required, 1..120 chars) - Paying student name
+//   - phone: string (optional, 0..20 chars) - Student phone number
+//   - hallId: int (required, 1..100) - Hall ID
+//   - seatNumber: int (required, 1..500) - Seat number
+//   - amount: int (required, 0..100000) - Collected amount in INR
+//   - paymentMode: string (optional, 0..30 chars) - Payment mode
+//   - paidDate: int (required, 1..4102444800000) - Payment epoch millis
+//   - validUntilDate: int (optional, 0..4102444800000) - Membership expiry epoch millis
+//   - type: string (optional, 'ADMISSION' | 'RENEWAL' | 'MARKED_PAID')
+//   - notes: string (optional, 0..1000 chars) - Payment remarks
+//
+// Collection: settings
+// Document ID: 'library'
+// Access: Public read (for Student Portal libraryName, reminderDaysBefore, adminPhone, fee UPI notice);
+//         Strict allowlisted Admin create/update only; delete forbidden.
+// Fields:
+//   - libraryName: string (required, 1..100 chars) - Library display name
+//   - adminPhone: string (optional, 0..20 chars) - Admin WhatsApp/contact phone
+//   - reminderDaysBefore: int (required, 1..30) - Days before expiry to alert
+//   - upiId: string (optional, 0..129 chars, '' or valid UPI VPA regex) - UPI handle for fee reminders
+//   - updatedAt: timestamp | int (optional, timestamp or epoch millis 0..4102444800000) - Audit timestamp
+//
+// Document ID: 'admin' and any other settings/{docId}
+// Access: Explicitly denied (allow read, write: if false) — admin auth uses Firebase Auth servers only.
+//
+// Collection: security_audit
+// Document ID: Auto-generated Firestore document ID ({auditId})
+// Access: Strictly allowlisted Admin-only read and append-only create across the two authorized
+//         accounts ('admin@swarajlibrary.com', 'akshupatill0550@gmail.com'); update and delete forbidden.
+// Fields:
+//   - eventType: string (required, 1..50 chars, 'SETTINGS_UPDATED' | 'UPI_VERIFIED' | 'PASSWORD_CHANGED' | 'INTEGRITY_ALERT')
+//   - summary: string (required, 1..500 chars) - Human-readable audit description
+//   - previousUpiMasked: string (optional, 0..100 chars) - Masked previous UPI VPA
+//   - newUpiMasked: string (optional, 0..100 chars) - Masked updated UPI VPA
+//   - actorEmail: string (required, 3..120 chars, must match request.auth.token.email) - Acting allowlisted admin email
+//   - createdAt: int (required, 1..4102444800000) - Event creation epoch millis
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ── Public Student Read Access, Admin Write Access ──
-    // Students can read real-time seat availability without logging in.
-    // Only authenticated Admins (via Firebase Auth) can add, update, or vacate seats.
-    match /students/{studentId} {
-      allow read: if true;
-      allow write: if request.auth != null;
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request carries a Firebase Auth token
+    function isAuthenticated() {
+      return request.auth != null;
     }
 
-    // ── Admin Settings & Configurations ──
-    // Restricted strictly to Authenticated Admin users.
+    // Strict Allowlisted-Admin check:
+    // ONLY these two exact Email/Password accounts are authorized to manage the library:
+    //   - 'admin@swarajlibrary.com'
+    //   - 'akshupatill0550@gmail.com'
+    // IMPORTANT: akshupatill0550@gmail.com is a real email while admin@swarajlibrary.com
+    // has no live mailbox. Requiring email_verified == true globally would lock out
+    // admin@swarajlibrary.com, so password-provider + explicit two-email allowlist remains
+    // required (with Email/Password public sign-up disabled in Firebase Console).
+    function isAdmin() {
+      return isAuthenticated() &&
+        'firebase' in request.auth.token &&
+        request.auth.token.firebase is map &&
+        'sign_in_provider' in request.auth.token.firebase &&
+        request.auth.token.firebase.sign_in_provider == 'password' &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email in [
+          'admin@swarajlibrary.com',
+          'akshupatill0550@gmail.com'
+        ];
+    }
+
+    // Validate required fields exist on the resulting document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only allowed schema fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate required string field type and length bounds
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate optional string field (if present, must be string within bounds)
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validate required integer field type and range bounds
+    function isValidIntRange(field, minVal, maxVal) {
+      return request.resource.data[field] is int &&
+        request.resource.data[field] >= minVal &&
+        request.resource.data[field] <= maxVal;
+    }
+
+    // Validate optional integer field (if present, must be int within bounds)
+    function isValidOptionalIntRange(field, minVal, maxVal) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is int &&
+         request.resource.data[field] >= minVal &&
+         request.resource.data[field] <= maxVal);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidStudent(data) {
+      return hasRequiredFields(['name', 'hallId', 'seatNumber', 'feeStatus']) &&
+        hasOnlyAllowedFields([
+          'name', 'phone', 'hallId', 'seatNumber',
+          'admissionDate', 'feeLastPaidDate', 'notes',
+          'feeAmount', 'feeStatus', 'shift', 'paymentMode', 'examGoal'
+        ]) &&
+        validStringLength('name', 1, 120) &&
+        isValidOptionalString('phone', 0, 20) &&
+        isValidIntRange('hallId', 1, 100) &&
+        isValidIntRange('seatNumber', 1, 500) &&
+        isValidOptionalIntRange('admissionDate', 0, 4102444800000) &&
+        isValidOptionalIntRange('feeLastPaidDate', 0, 4102444800000) &&
+        isValidOptionalString('notes', 0, 1000) &&
+        isValidOptionalIntRange('feeAmount', 0, 100000) &&
+        data.feeStatus is string &&
+        data.feeStatus in ['PAID', 'PENDING'] &&
+        isValidOptionalString('shift', 0, 50) &&
+        isValidOptionalString('paymentMode', 0, 30) &&
+        isValidOptionalString('examGoal', 0, 150);
+    }
+
+    function isValidNotification(data) {
+      return hasRequiredFields(['title', 'message', 'targetRole', 'createdAt']) &&
+        hasOnlyAllowedFields([
+          'title', 'message', 'type', 'targetRole',
+          'targetStudentId', 'targetStudentName', 'targetPhone',
+          'hallId', 'seatNumber', 'feeAmount', 'createdAt'
+        ]) &&
+        validStringLength('title', 1, 150) &&
+        validStringLength('message', 1, 2000) &&
+        (!('type' in data) || (
+          data.type is string &&
+          data.type in ['FEE_DUE', 'EXPIRING_SOON', 'EXPIRING_TODAY', 'EXPIRED', 'NOTICE', 'SEAT_VACATED']
+        )) &&
+        data.targetRole is string &&
+        data.targetRole in ['ADMIN', 'STUDENT', 'ALL'] &&
+        isValidOptionalString('targetStudentId', 0, 128) &&
+        isValidOptionalString('targetStudentName', 0, 120) &&
+        isValidOptionalString('targetPhone', 0, 20) &&
+        isValidOptionalIntRange('hallId', 0, 100) &&
+        isValidOptionalIntRange('seatNumber', 0, 500) &&
+        isValidOptionalIntRange('feeAmount', 0, 100000) &&
+        isValidIntRange('createdAt', 1, 4102444800000);
+    }
+
+    function isValidPaymentRecord(data) {
+      return hasRequiredFields(['amount', 'studentName', 'hallId', 'seatNumber', 'paidDate']) &&
+        hasOnlyAllowedFields([
+          'studentId', 'studentName', 'phone', 'hallId', 'seatNumber',
+          'amount', 'paymentMode', 'paidDate', 'validUntilDate', 'type', 'notes'
+        ]) &&
+        isValidOptionalString('studentId', 0, 128) &&
+        validStringLength('studentName', 1, 120) &&
+        isValidOptionalString('phone', 0, 20) &&
+        isValidIntRange('hallId', 1, 100) &&
+        isValidIntRange('seatNumber', 1, 500) &&
+        isValidIntRange('amount', 0, 100000) &&
+        isValidOptionalString('paymentMode', 0, 30) &&
+        isValidIntRange('paidDate', 1, 4102444800000) &&
+        isValidOptionalIntRange('validUntilDate', 0, 4102444800000) &&
+        (!('type' in data) || (
+          data.type is string &&
+          data.type in ['ADMISSION', 'RENEWAL', 'MARKED_PAID']
+        )) &&
+        isValidOptionalString('notes', 0, 1000);
+    }
+
+    function isValidLibrarySettings(data) {
+      return hasRequiredFields(['libraryName', 'reminderDaysBefore']) &&
+        hasOnlyAllowedFields(['libraryName', 'adminPhone', 'reminderDaysBefore', 'upiId', 'updatedAt']) &&
+        validStringLength('libraryName', 1, 100) &&
+        isValidOptionalString('adminPhone', 0, 20) &&
+        isValidIntRange('reminderDaysBefore', 1, 30) &&
+        (!('upiId' in data) || (
+          data.upiId is string &&
+          data.upiId.size() <= 129 &&
+          (data.upiId == '' ||
+           data.upiId.matches('^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,64}$'))
+        )) &&
+        (!('updatedAt' in data) ||
+          data.updatedAt is timestamp ||
+          (data.updatedAt is int && data.updatedAt >= 0 && data.updatedAt <= 4102444800000));
+    }
+
+    function isValidSecurityAudit(data) {
+      return hasRequiredFields(['eventType', 'summary', 'actorEmail', 'createdAt']) &&
+        hasOnlyAllowedFields([
+          'eventType', 'summary', 'previousUpiMasked', 'newUpiMasked', 'actorEmail', 'createdAt'
+        ]) &&
+        validStringLength('eventType', 1, 50) &&
+        data.eventType in ['SETTINGS_UPDATED', 'UPI_VERIFIED', 'PASSWORD_CHANGED', 'INTEGRITY_ALERT'] &&
+        validStringLength('summary', 1, 500) &&
+        isValidOptionalString('previousUpiMasked', 0, 100) &&
+        isValidOptionalString('newUpiMasked', 0, 100) &&
+        validStringLength('actorEmail', 3, 120) &&
+        data.actorEmail == request.auth.token.email &&
+        isValidIntRange('createdAt', 1, 4102444800000);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // ── Students Collection ──
+    // Public read so unauthenticated Student Portal displays live seats, halls, and seat linking.
+    // Strict allowlisted Admin only for create, update, and delete with schema validation.
+    match /students/{studentId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidStudent(request.resource.data);
+      allow update: if isAdmin() && isValidStudent(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ── Notifications Collection ──
+    // Public read so Student Portal receives broadcasts and seat-vacated notices.
+    // Strict allowlisted Admin only for create, update (with immutable createdAt), and delete.
+    match /notifications/{notificationId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidNotification(request.resource.data);
+      allow update: if isAdmin() &&
+        isValidNotification(request.resource.data) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isAdmin();
+    }
+
+    // ── Payments Audit Trail Collection ──
+    // Strictly Admin-only read and write (revenue analytics & payment audit logs).
+    match /payments/{paymentId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidPaymentRecord(request.resource.data);
+      allow update: if isAdmin() && isValidPaymentRecord(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ── Public Library Settings Document ──
+    // Public read so Student Portal displays libraryName, adminPhone, reminderDaysBefore, and fee UPI notice.
+    // Strict allowlisted Admin only for create/update with strict UPI VPA validation; deletion forbidden.
+    match /settings/library {
+      allow read: if true;
+      allow create: if isAdmin() && isValidLibrarySettings(request.resource.data);
+      allow update: if isAdmin() && isValidLibrarySettings(request.resource.data);
+      allow delete: if false;
+    }
+
+    // ── Legacy Admin Settings Document (Locked Down) ──
+    // Admin authentication is handled by Firebase Authentication servers, NOT client-readable hashes.
+    // Explicitly deny all client reads/writes to prevent credential hash leaks or tampering.
+    match /settings/admin {
+      allow read, write: if false;
+    }
+
+    // ── All Other Settings Documents (Default Deny) ──
+    // Explicitly deny any settings/{docId} other than settings/library.
     match /settings/{docId} {
-      allow read, write: if request.auth != null;
+      allow read, write: if false;
+    }
+
+    // ── Security Audit Log Collection (Immutable Append-Only) ──
+    // Strictly allowlisted Admin-only ('admin@swarajlibrary.com' or 'akshupatill0550@gmail.com')
+    // read and append-only create; updates and deletions permanently denied.
+    // isValidSecurityAudit enforces data.actorEmail == request.auth.token.email so neither
+    // allowlisted admin account can spoof the other's email in audit entries.
+    match /security_audit/{auditId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidSecurityAudit(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // ── Default Deny All Other Paths & Subcollections ──
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

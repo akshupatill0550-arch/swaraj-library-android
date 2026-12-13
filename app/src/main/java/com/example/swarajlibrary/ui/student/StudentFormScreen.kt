@@ -1,15 +1,27 @@
 package com.example.swarajlibrary.ui.student
 
 import android.app.DatePickerDialog
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,10 +33,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.swarajlibrary.data.HallConfig
-import com.example.swarajlibrary.data.Student
-import com.example.swarajlibrary.data.FirestoreRepository
+import com.example.swarajlibrary.data.*
 import com.example.swarajlibrary.theme.*
+import com.example.swarajlibrary.ui.animations.*
+import com.example.swarajlibrary.ui.common.ContactActions
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
@@ -37,31 +49,38 @@ fun StudentFormScreen(
     studentId: String?,
     repository: FirestoreRepository,
     onBack: () -> Unit,
-    onSaved: () -> Unit
+    onSaved: (Int) -> Unit
 ) {
-    val hall = HallConfig.getHall(hallId)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val settings by repository.getLibrarySettingsFlow().collectAsState(initial = LibrarySettings())
+
     var existingStudent by remember { mutableStateOf<Student?>(null) }
     var isLoading by remember { mutableStateOf(true) }
+    var isSaving by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showRenewDialog by remember { mutableStateOf(false) }
-    var testNotifSent by remember { mutableStateOf(false) }
 
     // Form fields
+    var selectedHallId by remember { mutableIntStateOf(hallId) }
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var examGoal by remember { mutableStateOf("") }
     var seatNum by remember { mutableStateOf(seatNumber.toString()) }
+    var shift by remember { mutableStateOf("Full Day") }
+    var paymentMode by remember { mutableStateOf("Cash") }
+    var feeStatus by remember { mutableStateOf("PAID") }
     var nameError by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf("") }
 
     // Editable dates
     var admissionDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var feeLastPaidMillis by remember { mutableStateOf(System.currentTimeMillis()) }
 
+    val hall = HallConfig.getHall(selectedHallId)
     val sdf = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
 
-    // Date picker helpers
     fun showDatePicker(initialMillis: Long, onDateSelected: (Long) -> Unit) {
         val cal = Calendar.getInstance().apply { timeInMillis = initialMillis }
         DatePickerDialog(
@@ -79,32 +98,35 @@ fun StudentFormScreen(
         ).show()
     }
 
-    // Fee status toggle
-    var feeStatus by remember { mutableStateOf("PAID") }
-
     LaunchedEffect(studentId) {
         if (studentId != null) {
             existingStudent = repository.getStudentById(studentId)
             existingStudent?.let { s ->
+                selectedHallId = s.hallId
                 name = s.name
                 phone = s.phone
                 notes = s.notes
+                examGoal = s.examGoal
                 seatNum = s.seatNumber.toString()
                 admissionDateMillis = s.admissionDate
                 feeLastPaidMillis = s.feeLastPaidDate
                 feeStatus = s.feeStatus
+                shift = s.shift
+                paymentMode = s.paymentMode
             }
         }
         isLoading = false
     }
 
     val isEdit = existingStudent != null
-    val daysRemaining = repository.getDaysRemaining(
-        existingStudent ?: Student(
-            name = "", phone = "", hallId = hallId, seatNumber = seatNumber,
-            admissionDate = admissionDateMillis, feeLastPaidDate = feeLastPaidMillis, feeAmount = hall.monthlyFee
-        )
-    )
+    val currentStudentPreview = (existingStudent ?: Student(
+        name = name, phone = phone, hallId = selectedHallId,
+        seatNumber = seatNum.toIntOrNull() ?: seatNumber,
+        admissionDate = admissionDateMillis, feeLastPaidDate = feeLastPaidMillis,
+        feeAmount = hall.monthlyFee, feeStatus = feeStatus,
+        shift = shift, paymentMode = paymentMode, examGoal = examGoal
+    ))
+    val daysRemaining = repository.getDaysRemaining(currentStudentPreview)
 
     Scaffold(
         topBar = {
@@ -117,7 +139,7 @@ fun StudentFormScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = White)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = White)
                     }
                 },
                 actions = {
@@ -148,11 +170,10 @@ fun StudentFormScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-
             // ── Hall Info Card ──
             Card(
                 colors = CardDefaults.cardColors(containerColor = NavyBlue),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -162,7 +183,7 @@ fun StudentFormScreen(
                     Column {
                         Text(hall.name, color = White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text(
-                            "Seat No. ${String.format("%02d", seatNumber)} • ${hall.seatType}",
+                            "Seat No. ${String.format("%02d", seatNum.toIntOrNull() ?: seatNumber)} • ${hall.seatType} • ${if (hall.hasAC) "AC" else "Non-AC"}",
                             color = White.copy(alpha = 0.8f), fontSize = 12.sp
                         )
                     }
@@ -170,25 +191,25 @@ fun StudentFormScreen(
                 }
             }
 
-            // ── Membership Status (edit mode only) ──
+            // ── Membership Status & Quick Tools (edit mode only) ──
             if (isEdit && existingStudent != null) {
                 val expiryMillis = repository.getExpiryDateMillis(existingStudent!!)
-                val expiryDateStr = sdf.format(java.util.Date(expiryMillis))
+                val expiryDateStr = sdf.format(Date(expiryMillis))
                 val statusBg = when {
-                    daysRemaining < 0  -> StatusRedLight
+                    daysRemaining < 0 -> StatusRedLight
                     daysRemaining <= 2 -> StatusOrangeLight
-                    else               -> StatusGreenLight
+                    else -> StatusGreenLight
                 }
                 val statusColor = when {
-                    daysRemaining < 0  -> StatusRed
+                    daysRemaining < 0 -> StatusRed
                     daysRemaining <= 2 -> StatusOrange
-                    else               -> StatusGreen
+                    else -> StatusGreen
                 }
                 val statusText = when {
-                    daysRemaining < 0  -> "❌ Expired ${Math.abs(daysRemaining)} day(s) ago"
+                    daysRemaining < 0 -> "❌ Expired ${Math.abs(daysRemaining)} day(s) ago"
                     daysRemaining == 0 -> "🔔 Expires TODAY — renew now!"
                     daysRemaining <= 2 -> "⚠️ $daysRemaining day(s) remaining — expires $expiryDateStr"
-                    else               -> "✅ $daysRemaining days remaining — expires $expiryDateStr"
+                    else -> "✅ $daysRemaining days remaining — expires $expiryDateStr"
                 }
 
                 Card(
@@ -196,33 +217,146 @@ fun StudentFormScreen(
                     shape = RoundedCornerShape(12.dp),
                     elevation = CardDefaults.cardElevation(2.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(statusText, color = statusColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         Text(
-                            "📅 Fee paid on: ${sdf.format(java.util.Date(existingStudent!!.feeLastPaidDate))}   •   Expires: $expiryDateStr",
-                            color = statusColor.copy(alpha = 0.8f),
+                            "📅 Fee paid on: ${sdf.format(Date(existingStudent!!.feeLastPaidDate))}   •   Expires: $expiryDateStr",
+                            color = statusColor.copy(alpha = 0.85f),
                             fontSize = 12.sp
                         )
                     }
                 }
 
-                // ── Dedicated Renew Button ──
+                // Dedicated Renew Button
                 Button(
                     onClick = { showRenewDialog = true },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Gold),
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
                 ) {
-                    Icon(Icons.Default.Refresh, null, tint = White, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Refresh, null, tint = NavyBlueDark, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "🔄 Renew Membership (₹${hall.monthlyFee})",
-                        color = White,
-                        fontWeight = FontWeight.Bold,
+                        "Renew Membership (₹${hall.monthlyFee})",
+                        color = NavyBlueDark,
+                        fontWeight = FontWeight.ExtraBold,
                         fontSize = 14.sp
                     )
+                }
+
+                // Communication & Receipt Quick Actions Card
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = White),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, LightGray)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Reminders & Fee Receipt", fontWeight = FontWeight.Bold, color = NavyBlue, fontSize = 14.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // App Reminder Notice
+                            FilledTonalButton(
+                                onClick = {
+                                    scope.launch {
+                                        try {
+                                            val target = existingStudent!!.copy(
+                                                name = name.trim().ifBlank { existingStudent!!.name },
+                                                phone = phone.trim(),
+                                                hallId = selectedHallId,
+                                                seatNumber = seatNum.toIntOrNull() ?: seatNumber,
+                                                feeAmount = hall.monthlyFee
+                                            )
+                                            val expiry = sdf.format(Date(repository.getExpiryDateMillis(target)))
+                                            repository.sendNotification(
+                                                LibraryNotification(
+                                                    title = "Fee & Membership Reminder",
+                                                    message = "Dear ${target.name}, your monthly fee of ₹${hall.monthlyFee} for ${hall.name}, Seat ${String.format("%02d", target.seatNumber)} (due $expiry) is ready for renewal. — ${settings.libraryName}",
+                                                    type = LibraryNotification.TYPE_FEE_DUE,
+                                                    targetRole = LibraryNotification.ROLE_STUDENT,
+                                                    targetStudentId = target.id,
+                                                    targetStudentName = target.name,
+                                                    targetPhone = target.phone,
+                                                    hallId = hall.id,
+                                                    seatNumber = target.seatNumber,
+                                                    feeAmount = hall.monthlyFee
+                                                )
+                                            )
+                                            Toast.makeText(context, "App reminder sent to ${target.name}!", Toast.LENGTH_SHORT).show()
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusBlueLight),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.NotificationsActive, null, tint = StatusBlue, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("App Alert", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StatusBlue)
+                            }
+
+                            // WhatsApp Fee Reminder
+                            FilledTonalButton(
+                                onClick = {
+                                    val msg = ReminderEngine.buildWhatsAppFeeReminderText(
+                                        student = existingStudent!!.copy(
+                                            name = name.trim().ifBlank { existingStudent!!.name },
+                                            hallId = selectedHallId,
+                                            seatNumber = seatNum.toIntOrNull() ?: seatNumber,
+                                            feeAmount = hall.monthlyFee,
+                                            feeLastPaidDate = feeLastPaidMillis,
+                                            feeStatus = feeStatus,
+                                            shift = shift
+                                        ),
+                                        libraryName = settings.libraryName,
+                                        upiId = settings.upiId
+                                    )
+                                    ContactActions.openWhatsApp(context, phone, msg)
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusGreenLight),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Chat, null, tint = StatusGreenDark, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("WA Remind", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StatusGreenDark)
+                            }
+
+                            // Share Fee Receipt
+                            FilledTonalButton(
+                                onClick = {
+                                    val receipt = ReminderEngine.buildFeeReceiptText(
+                                        student = existingStudent!!.copy(
+                                            name = name.trim().ifBlank { existingStudent!!.name },
+                                            hallId = selectedHallId,
+                                            seatNumber = seatNum.toIntOrNull() ?: seatNumber,
+                                            feeAmount = hall.monthlyFee,
+                                            feeLastPaidDate = feeLastPaidMillis,
+                                            feeStatus = feeStatus,
+                                            shift = shift,
+                                            paymentMode = paymentMode
+                                        ),
+                                        libraryName = settings.libraryName
+                                    )
+                                    ContactActions.shareText(context, "Fee Receipt - ${name.trim()}", receipt)
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFFFEF3C7)),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.Receipt, null, tint = GoldDark, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Receipt", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GoldDark)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -237,7 +371,7 @@ fun StudentFormScreen(
 
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { name = it; nameError = false },
+                        onValueChange = { name = it; nameError = false; saveError = "" },
                         label = { Text("Student Name *") },
                         isError = nameError,
                         supportingText = if (nameError) {{ Text("Name is required") }} else null,
@@ -250,7 +384,7 @@ fun StudentFormScreen(
                     OutlinedTextField(
                         value = phone,
                         onValueChange = { if (it.length <= 10) phone = it },
-                        label = { Text("Phone Number") },
+                        label = { Text("Phone Number (for WhatsApp & Seat Link)") },
                         leadingIcon = { Icon(Icons.Default.Phone, null, tint = NavyBlue) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         modifier = Modifier.fillMaxWidth(),
@@ -259,9 +393,24 @@ fun StudentFormScreen(
                     )
 
                     if (isEdit) {
+                        Text("Hall Transfer & Seat", fontWeight = FontWeight.SemiBold, color = NavyBlue, fontSize = 13.sp)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(HallConfig.halls) { h ->
+                                FilterChip(
+                                    selected = selectedHallId == h.id,
+                                    onClick = { selectedHallId = h.id; saveError = "" },
+                                    label = { Text("${h.name} (₹${h.monthlyFee})", fontSize = 11.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = NavyBlue,
+                                        selectedLabelColor = White
+                                    )
+                                )
+                            }
+                        }
+
                         OutlinedTextField(
                             value = seatNum,
-                            onValueChange = { seatNum = it },
+                            onValueChange = { seatNum = it; saveError = "" },
                             label = { Text("Seat Number (1–${hall.totalSeats})") },
                             leadingIcon = { Icon(Icons.Default.Chair, null, tint = NavyBlue) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -270,6 +419,32 @@ fun StudentFormScreen(
                             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NavyBlue, focusedLabelColor = NavyBlue)
                         )
                     }
+
+                    // Shift Selector
+                    Text("Study Shift", fontWeight = FontWeight.SemiBold, color = NavyBlue, fontSize = 13.sp)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("Full Day", "Morning", "Afternoon", "Evening", "Night")) { shiftOption ->
+                            FilterChip(
+                                selected = shift == shiftOption,
+                                onClick = { shift = shiftOption },
+                                label = { Text(shiftOption, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = NavyBlue,
+                                    selectedLabelColor = White
+                                )
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = examGoal,
+                        onValueChange = { examGoal = it },
+                        label = { Text("Exam / Course Prep (optional, e.g. MPSC, NEET, Banking)") },
+                        leadingIcon = { Icon(Icons.Default.School, null, tint = NavyBlue) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NavyBlue, focusedLabelColor = NavyBlue)
+                    )
 
                     OutlinedTextField(
                         value = notes,
@@ -281,37 +456,69 @@ fun StudentFormScreen(
                         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NavyBlue, focusedLabelColor = NavyBlue)
                     )
 
-                    // ── Fee Payment Status Toggle ──
-                    Text("Fee Status", fontWeight = FontWeight.SemiBold, color = NavyBlue, fontSize = 14.sp)
+                    // Payment Mode
+                    Text("Payment Mode", fontWeight = FontWeight.SemiBold, color = NavyBlue, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Cash", "UPI", "Card").forEach { mode ->
+                            FilterChip(
+                                selected = paymentMode == mode,
+                                onClick = { paymentMode = mode },
+                                label = { Text(mode, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Gold,
+                                    selectedLabelColor = NavyBlueDark
+                                )
+                            )
+                        }
+                    }
+
+                    // Fee Payment Status Toggle
+                    val paidBg by animateColorAsState(
+                        if (feeStatus == "PAID") StatusGreen else Color(0xFFE8E8E8),
+                        animationSpec = tween(260),
+                        label = "paid_bg"
+                    )
+                    val paidFg by animateColorAsState(
+                        if (feeStatus == "PAID") White else DarkGray,
+                        animationSpec = tween(220),
+                        label = "paid_fg"
+                    )
+                    val pendBg by animateColorAsState(
+                        if (feeStatus == "PENDING") SeatPending else Color(0xFFE8E8E8),
+                        animationSpec = tween(260),
+                        label = "pend_bg"
+                    )
+                    val pendFg by animateColorAsState(
+                        if (feeStatus == "PENDING") White else DarkGray,
+                        animationSpec = tween(220),
+                        label = "pend_fg"
+                    )
+                    Text("Fee Status", fontWeight = FontWeight.SemiBold, color = NavyBlue, fontSize = 13.sp)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // PAID button
                         Button(
                             onClick = { feeStatus = "PAID" },
-                            modifier = Modifier.weight(1f).height(46.dp),
+                            modifier = Modifier.weight(1f).height(46.dp).bouncyPressScale(),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (feeStatus == "PAID") StatusGreen else Color(0xFFE8E8E8),
-                                contentColor = if (feeStatus == "PAID") White else DarkGray
+                                containerColor = paidBg,
+                                contentColor = paidFg
                             ),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                            shape = RoundedCornerShape(8.dp)
                         ) {
                             Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("PAID", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
-                        // PENDING button
                         Button(
                             onClick = { feeStatus = "PENDING" },
-                            modifier = Modifier.weight(1f).height(46.dp),
+                            modifier = Modifier.weight(1f).height(46.dp).bouncyPressScale(),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (feeStatus == "PENDING") SeatPending else Color(0xFFE8E8E8),
-                                contentColor = if (feeStatus == "PENDING") White else DarkGray
+                                containerColor = pendBg,
+                                contentColor = pendFg
                             ),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                            shape = RoundedCornerShape(8.dp)
                         ) {
                             Icon(Icons.Default.Warning, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -341,7 +548,6 @@ fun StudentFormScreen(
                         }
                     }
 
-                    // Admission Date
                     OutlinedCard(
                         modifier = Modifier.fillMaxWidth().clickable {
                             showDatePicker(admissionDateMillis) { admissionDateMillis = it }
@@ -362,7 +568,6 @@ fun StudentFormScreen(
                         }
                     }
 
-                    // Fee Last Paid Date
                     OutlinedCard(
                         modifier = Modifier.fillMaxWidth().clickable {
                             showDatePicker(feeLastPaidMillis) { feeLastPaidMillis = it }
@@ -376,34 +581,17 @@ fun StudentFormScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text("Fee Paid Date  (30-day timer starts here)", fontSize = 11.sp, color = MediumGray)
+                                Text("Fee Paid Date (30-day timer starts here)", fontSize = 11.sp, color = MediumGray)
                                 Text(sdf.format(Date(feeLastPaidMillis)), fontWeight = FontWeight.SemiBold, color = DarkGray, fontSize = 15.sp)
-                                // Live preview: midnight-normalized so it shows exactly 30 days when date = today
-                                val previewExpiry = run {
-                                    val cal = java.util.Calendar.getInstance().apply {
-                                        timeInMillis = feeLastPaidMillis
-                                        set(java.util.Calendar.HOUR_OF_DAY, 0)
-                                        set(java.util.Calendar.MINUTE, 0)
-                                        set(java.util.Calendar.SECOND, 0)
-                                        set(java.util.Calendar.MILLISECOND, 0)
-                                    }
-                                    cal.timeInMillis + 30L * 24 * 60 * 60 * 1000
-                                }
-                                val todayMidnight = run {
-                                    java.util.Calendar.getInstance().apply {
-                                        set(java.util.Calendar.HOUR_OF_DAY, 0)
-                                        set(java.util.Calendar.MINUTE, 0)
-                                        set(java.util.Calendar.SECOND, 0)
-                                        set(java.util.Calendar.MILLISECOND, 0)
-                                    }.timeInMillis
-                                }
+                                val previewExpiry = ReminderEngine.toMidnight(feeLastPaidMillis) + 30L * 24 * 60 * 60 * 1000
+                                val todayMidnight = ReminderEngine.toMidnight(System.currentTimeMillis())
                                 val previewDays = ((previewExpiry - todayMidnight) / (24L * 60 * 60 * 1000)).toInt()
-                                val previewExpiryStr = sdf.format(java.util.Date(previewExpiry))
+                                val previewExpiryStr = sdf.format(Date(previewExpiry))
                                 Text(
                                     when {
-                                        previewDays < 0  -> "❌ Expired ${Math.abs(previewDays)} days ago"
+                                        previewDays < 0 -> "❌ Expired ${Math.abs(previewDays)} days ago"
                                         previewDays == 0 -> "🔔 Expires TODAY"
-                                        else             -> "⏰ Expires in $previewDays days ($previewExpiryStr)"
+                                        else -> "⏰ Expires in $previewDays days ($previewExpiryStr)"
                                     },
                                     fontSize = 11.sp,
                                     color = when {
@@ -417,118 +605,108 @@ fun StudentFormScreen(
                         }
                     }
 
-                    // Quick-set buttons in 2 clean rows
                     Text("Quick set Last Paid date to:", fontSize = 11.sp, color = MediumGray)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                val cal = Calendar.getInstance()
-                                cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0)
-                                cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
-                                feeLastPaidMillis = cal.timeInMillis
-                            },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Today (30d)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val cal = Calendar.getInstance().apply {
-                                    add(Calendar.DAY_OF_YEAR, -10)
-                                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-                                    set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-                                }
-                                feeLastPaidMillis = cal.timeInMillis
-                            },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("10d ago (20d left)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
+                        QuickDateBtn("Today (30d)", 0, Modifier.weight(1f)) { feeLastPaidMillis = it }
+                        QuickDateBtn("10d ago (20d left)", -10, Modifier.weight(1f)) { feeLastPaidMillis = it }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                val cal = Calendar.getInstance().apply {
-                                    add(Calendar.DAY_OF_YEAR, -28)
-                                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-                                    set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-                                }
-                                feeLastPaidMillis = cal.timeInMillis
-                            },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("28d ago (2d left)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val cal = Calendar.getInstance().apply {
-                                    add(Calendar.DAY_OF_YEAR, -30)
-                                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-                                    set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-                                }
-                                feeLastPaidMillis = cal.timeInMillis
-                            },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("30d ago (Today)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
+                        QuickDateBtn("28d ago (2d left)", -28, Modifier.weight(1f)) { feeLastPaidMillis = it }
+                        QuickDateBtn("30d ago (Today)", -30, Modifier.weight(1f)) { feeLastPaidMillis = it }
                     }
                 }
             }
 
-
+            AnimatedVisibility(
+                visible = saveError.isNotBlank(),
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = StatusRedLight),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        saveError,
+                        color = StatusRedDark,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
 
             // ── Save Button ──
             Button(
+                enabled = !isSaving,
+                modifier = Modifier.fillMaxWidth().height(52.dp).bouncyPressScale(enabled = !isSaving),
                 onClick = {
                     if (name.isBlank()) { nameError = true; return@Button }
                     scope.launch {
-                        val newSeatNum = seatNum.toIntOrNull()?.coerceIn(1, hall.totalSeats) ?: seatNumber
-                        if (isEdit && existingStudent != null) {
-                            repository.updateStudent(
-                                existingStudent!!.copy(
-                                    name = name.trim(),
-                                    phone = phone.trim(),
-                                    seatNumber = newSeatNum,
-                                    notes = notes.trim(),
-                                    admissionDate = admissionDateMillis,
-                                    feeLastPaidDate = feeLastPaidMillis,
-                                    feeStatus = feeStatus
+                        isSaving = true
+                        saveError = ""
+                        try {
+                            val newSeatNum = seatNum.toIntOrNull()?.coerceIn(1, hall.totalSeats) ?: seatNumber
+                            val occupant = repository.findStudentAtSeat(selectedHallId, newSeatNum)
+                            if (occupant != null && occupant.id != existingStudent?.id) {
+                                saveError = "Seat ${String.format("%02d", newSeatNum)} in ${hall.name} is already occupied by ${occupant.name}!"
+                                isSaving = false
+                                return@launch
+                            }
+
+                            if (isEdit && existingStudent != null) {
+                                repository.updateStudent(
+                                    existingStudent!!.copy(
+                                        name = name.trim(),
+                                        phone = phone.trim(),
+                                        hallId = selectedHallId,
+                                        seatNumber = newSeatNum,
+                                        notes = notes.trim(),
+                                        examGoal = examGoal.trim(),
+                                        shift = shift,
+                                        paymentMode = paymentMode,
+                                        feeAmount = hall.monthlyFee,
+                                        admissionDate = admissionDateMillis,
+                                        feeLastPaidDate = feeLastPaidMillis,
+                                        feeStatus = feeStatus
+                                    )
                                 )
-                            )
-                        } else {
-                            repository.addStudent(
-                                Student(
-                                    name = name.trim(),
-                                    phone = phone.trim(),
-                                    hallId = hallId,
-                                    seatNumber = seatNumber,
-                                    admissionDate = admissionDateMillis,
-                                    feeLastPaidDate = feeLastPaidMillis,
-                                    notes = notes.trim(),
-                                    feeAmount = hall.monthlyFee,
-                                    feeStatus = feeStatus
+                            } else {
+                                repository.addStudent(
+                                    Student(
+                                        name = name.trim(),
+                                        phone = phone.trim(),
+                                        hallId = selectedHallId,
+                                        seatNumber = newSeatNum,
+                                        admissionDate = admissionDateMillis,
+                                        feeLastPaidDate = feeLastPaidMillis,
+                                        notes = notes.trim(),
+                                        examGoal = examGoal.trim(),
+                                        shift = shift,
+                                        paymentMode = paymentMode,
+                                        feeAmount = hall.monthlyFee,
+                                        feeStatus = feeStatus
+                                    )
                                 )
-                            )
+                            }
+                            onSaved(selectedHallId)
+                        } catch (e: Exception) {
+                            saveError = "Save failed: ${e.localizedMessage ?: "Check Firestore permissions & internet"}"
+                        } finally {
+                            isSaving = false
                         }
-                        onSaved()
                     }
                 },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = NavyBlue),
                 shape = RoundedCornerShape(10.dp)
             ) {
-                Icon(Icons.Default.Save, null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (isEdit) "Save Changes" else "Add Student", fontSize = 16.sp)
+                if (isSaving) {
+                    CircularProgressIndicator(color = White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.Save, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isEdit) "Save Changes" else "Add Student", fontSize = 16.sp)
+                }
             }
 
             if (isEdit) {
@@ -548,20 +726,42 @@ fun StudentFormScreen(
         }
     }
 
-    // Delete Dialog
     if (showDeleteDialog) {
+        val currentSeatNum = seatNum.toIntOrNull() ?: seatNumber
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             icon = { Icon(Icons.Default.Warning, null, tint = StatusRed) },
-            title = { Text("Remove Student?") },
-            text = { Text("This will vacate Seat ${String.format("%02d", seatNumber)} in ${hall.name}. Are you sure?") },
+            title = { Text("Vacate Seat Permanently?") },
+            text = {
+                Text(
+                    "This will permanently vacate Seat ${String.format("%02d", currentSeatNum)} in ${hall.name}, sync it as empty on Admin & Student panels, and notify all students & admin that this seat is available."
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
-                        existingStudent?.let { repository.deleteStudent(it.id) }
-                        onBack()
+                        try {
+                            existingStudent?.let {
+                                repository.vacateStudentSeat(
+                                    student = it.copy(
+                                        name = name.trim().ifBlank { it.name },
+                                        hallId = selectedHallId,
+                                        seatNumber = currentSeatNum
+                                    ),
+                                    libraryName = settings.libraryName
+                                )
+                            }
+                            Toast.makeText(
+                                context,
+                                "Seat ${String.format("%02d", currentSeatNum)} vacated! Students & Admin notified.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            onBack()
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Vacate failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                        }
                     }
-                }) { Text("Remove", color = StatusRed, fontWeight = FontWeight.Bold) }
+                }) { Text("Vacate & Notify", color = StatusRed, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
@@ -569,28 +769,71 @@ fun StudentFormScreen(
         )
     }
 
-    // Renew Dialog
     if (showRenewDialog) {
         AlertDialog(
             onDismissRequest = { showRenewDialog = false },
             icon = { Icon(Icons.Default.Refresh, null, tint = Gold) },
             title = { Text("Renew Membership") },
-            text = { Text("Renew $name's membership for ₹${hall.monthlyFee}? This resets the 30-day timer from today.") },
+            text = {
+                Text("Renew $name's membership for ₹${hall.monthlyFee} ($paymentMode)? This marks fees PAID, logs the payment, and resets the 30-day timer from today.")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
-                        val now = System.currentTimeMillis()
-                        existingStudent?.let {
-                            repository.updateStudent(it.copy(feeLastPaidDate = now))
+                        try {
+                            val now = System.currentTimeMillis()
+                            existingStudent?.let {
+                                repository.renewStudentMembership(
+                                    student = it.copy(
+                                        name = name.trim().ifBlank { it.name },
+                                        phone = phone.trim(),
+                                        hallId = selectedHallId,
+                                        seatNumber = seatNum.toIntOrNull() ?: seatNumber
+                                    ),
+                                    amount = hall.monthlyFee,
+                                    paymentMode = paymentMode,
+                                    paidDate = now
+                                )
+                            }
+                            feeLastPaidMillis = now
+                            feeStatus = "PAID"
+                            showRenewDialog = false
+                            Toast.makeText(context, "Membership renewed for 30 days!", Toast.LENGTH_SHORT).show()
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Renew failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
                         }
-                        feeLastPaidMillis = now
-                        showRenewDialog = false
                     }
-                }) { Text("Renew", color = Gold, fontWeight = FontWeight.Bold) }
+                }) { Text("Renew Now", color = GoldDark, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showRenewDialog = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun QuickDateBtn(
+    label: String,
+    dayOffset: Int,
+    modifier: Modifier = Modifier,
+    onPicked: (Long) -> Unit
+) {
+    OutlinedButton(
+        onClick = {
+            val cal = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, dayOffset)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            onPicked(cal.timeInMillis)
+        },
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
