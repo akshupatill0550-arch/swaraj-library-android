@@ -36,7 +36,7 @@ object DevicePreferences {
         prefs(context).getString(KEY_ACTIVE_ROLE, "") ?: ""
 
     fun setActiveRole(context: Context, role: String) {
-        prefs(context).edit().putString(KEY_ACTIVE_ROLE, role).commit()
+        prefs(context).edit().putString(KEY_ACTIVE_ROLE, role).apply()
     }
 
     fun areNotificationsEnabled(context: Context): Boolean =
@@ -95,12 +95,12 @@ object DevicePreferences {
         if (ids.isEmpty()) return
         val updated = getStringSet(context, key).toMutableSet()
         updated.addAll(ids)
-        prefs(context).edit().putStringSet(key, updated).commit()
+        prefs(context).edit().putStringSet(key, updated).apply()
         _changes.value++
     }
 
     private fun removePrefKey(context: Context, key: String) {
-        prefs(context).edit().remove(key).commit()
+        prefs(context).edit().remove(key).apply()
         _changes.value++
     }
 
@@ -108,7 +108,7 @@ object DevicePreferences {
         prefs(context).getString(KEY_DISMISSED_BANNER_KEY, "") ?: ""
 
     fun setDismissedBannerKey(context: Context, key: String) {
-        prefs(context).edit().putString(KEY_DISMISSED_BANNER_KEY, key).commit()
+        prefs(context).edit().putString(KEY_DISMISSED_BANNER_KEY, key).apply()
         _changes.value++
     }
 

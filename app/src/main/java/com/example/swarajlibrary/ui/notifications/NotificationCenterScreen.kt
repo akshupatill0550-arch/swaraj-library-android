@@ -71,7 +71,7 @@ fun NotificationCenterScreen(
     var showBroadcastDialog by remember { mutableStateOf(false) }
     var showClearAlertsDialog by remember { mutableStateOf(false) }
     var showClearNoticesDialog by remember { mutableStateOf(false) }
-    var selectedTab by remember { mutableStateOf(0) } // 0 = Reminders, 1 = Library Notices
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Reminders, 1 = Library Notices
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -294,10 +294,10 @@ fun NotificationCenterScreen(
                                                     failed++
                                                 }
                                             }
-                                            val msg = if (failed > 0 && sent == 0) {
-                                                "Failed to send (check Firebase rules/auth)."
-                                            } else {
-                                                "Sent app reminder to $sent due student(s)!"
+                                            val msg = when {
+                                                failed > 0 && sent == 0 -> "Failed to send (check Firebase rules/auth)."
+                                                failed > 0 -> "Sent $sent reminder(s), $failed failed."
+                                                else -> "Sent app reminder to $sent due student(s)!"
                                             }
                                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                         }
@@ -906,7 +906,7 @@ private fun FirestoreNoticeCard(
     isUnread: Boolean,
     onDelete: () -> Unit
 ) {
-    val sdf = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
+    val sdf = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
     val timeStr = sdf.format(Date(notif.createdAt))
     val targetLabel = when (notif.targetRole) {
         LibraryNotification.ROLE_ALL -> "All Students"

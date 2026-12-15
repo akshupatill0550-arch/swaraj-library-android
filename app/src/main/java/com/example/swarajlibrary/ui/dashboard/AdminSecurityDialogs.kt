@@ -133,7 +133,7 @@ fun SecureLibrarySettingsDialog(
                 )
                 OutlinedTextField(
                     value = adminPhone,
-                    onValueChange = { if (it.length <= 13) adminPhone = it; errorMsg = "" },
+                    onValueChange = { if (it.length <= 16) adminPhone = it; errorMsg = "" },
                     label = { Text("Admin Contact / WhatsApp Phone") },
                     placeholder = { Text("Shown on vacant seats for inquiry") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -343,7 +343,7 @@ fun AdminSecurityCenterDialog(
                 )
                 SecurityStatusRow(
                     title = "APK Build & Signing SHA-256",
-                    detail = "${if (isDebugBuild) "Debug APK" else "Release Obfuscated (R8)"} • ${sigSha256.take(23)}...",
+                    detail = "${if (isDebugBuild) "Debug APK" else "Release Signed APK"} • ${sigSha256.take(23)}...",
                     ok = !isDebugBuild,
                     onClickCopy = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

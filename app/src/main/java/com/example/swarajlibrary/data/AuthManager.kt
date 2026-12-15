@@ -77,7 +77,7 @@ object AuthManager {
     fun setAdminLoggedIn(context: Context, value: Boolean) {
         // Purge any legacy unencrypted auth flags/hashes from earlier versions
         context.applicationContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-            .edit().clear().commit()
+            .edit().clear().apply()
 
         if (value) {
             val uid = auth.currentUser?.uid

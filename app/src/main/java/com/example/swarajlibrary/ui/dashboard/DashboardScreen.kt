@@ -157,10 +157,10 @@ fun DashboardScreen(
         }
     }
 
-    val expiredAlerts = alerts.filter { it.alertCategory == "EXPIRED" }
-    val expiringTodayAlerts = alerts.filter { it.alertCategory == "EXPIRING_TODAY" }
-    val expiringSoonAlerts = alerts.filter { it.alertCategory == "EXPIRING_SOON" }
-    val pendingFeeAlerts = alerts.filter { it.alertCategory == "FEE_PENDING" }
+    val expiredAlerts = remember(alerts) { alerts.filter { it.alertCategory == "EXPIRED" } }
+    val expiringTodayAlerts = remember(alerts) { alerts.filter { it.alertCategory == "EXPIRING_TODAY" } }
+    val expiringSoonAlerts = remember(alerts) { alerts.filter { it.alertCategory == "EXPIRING_SOON" } }
+    val pendingFeeAlerts = remember(alerts) { alerts.filter { it.alertCategory == "FEE_PENDING" } }
 
     val (bellTilt, badgePulse) = if (unreadAlertCount > 0) {
         val infiniteBell = rememberInfiniteTransition(label = "bell_pulse")
@@ -413,10 +413,11 @@ fun DashboardScreen(
                 }
             }
 
-            // Study Halls Carousel + Quick Jump Chips (Hall 1, Hall 2, Hall 3, Hall 5)
+            // Study Halls Carousel + Quick Jump Chips
             item {
                 HallSlidesSection(
                     allStudents = allStudents,
+                    isAdmin = isAdmin,
                     onHallClick = onHallClick
                 )
             }
@@ -520,7 +521,7 @@ fun DashboardScreen(
                     )
                     OutlinedTextField(
                         value = phoneInput,
-                        onValueChange = { if (it.length <= 10) phoneInput = it; linkError = "" },
+                        onValueChange = { if (it.length <= 16) phoneInput = it; linkError = "" },
                         label = { Text("Registered Phone Number") },
                         leadingIcon = { Icon(Icons.Default.Phone, null, tint = NavyBlue) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -734,7 +735,7 @@ fun HeaderWelcomeBanner(
     syncState: SyncState,
     onBellClick: () -> Unit
 ) {
-    val sdf = SimpleDateFormat("EEEE, dd MMMM", Locale.getDefault())
+    val sdf = remember { SimpleDateFormat("EEEE, dd MMMM", Locale.getDefault()) }
     val currentDate = sdf.format(Date())
 
     val headerBgBrush = remember {
@@ -1091,12 +1092,15 @@ fun AdminQuickActionsRow(
     alertCount: Int,
     modifier: Modifier = Modifier
 ) {
-    val collected = allStudents
-        .filter { it.feeStatus == "PAID" && repository.getDaysRemaining(it) >= 0 }
-        .sumOf { it.feeAmount }
-    val pendingDue = allStudents
-        .filter { it.feeStatus == "PENDING" || repository.getDaysRemaining(it) < 0 }
-        .sumOf { it.feeAmount }
+    val (collected, pendingDue) = remember(allStudents) {
+        val coll = allStudents
+            .filter { it.feeStatus == "PAID" && repository.getDaysRemaining(it) >= 0 }
+            .sumOf { it.feeAmount }
+        val due = allStudents
+            .filter { it.feeStatus == "PENDING" || repository.getDaysRemaining(it) < 0 }
+            .sumOf { it.feeAmount }
+        coll to due
+    }
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -1152,6 +1156,7 @@ fun AdminQuickActionsRow(
 @Composable
 fun HallSlidesSection(
     allStudents: List<Student>,
+    isAdmin: Boolean = false,
     onHallClick: (Int) -> Unit
 ) {
     val halls = HallConfig.halls
@@ -1171,7 +1176,12 @@ fun HallSlidesSection(
                 Spacer(Modifier.width(6.dp))
                 Text("Study Halls (${halls.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = NavyBlue)
             }
-            Text("Tap hall to manage ➔", style = MaterialTheme.typography.labelSmall, color = MediumGray, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (isAdmin) "Tap hall to manage ➔" else "Tap hall to view seats ➔",
+                style = MaterialTheme.typography.labelSmall,
+                color = MediumGray,
+                fontWeight = FontWeight.SemiBold
+            )
         }
 
         val studentsByHall = remember(allStudents) {
@@ -1219,15 +1229,14 @@ fun HallSlidesSection(
             val occupiedCount = studentsByHall[hall.id]?.size ?: 0
             val availableCount = (hall.totalSeats - occupiedCount).coerceAtLeast(0)
 
-            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
-            val absOffset = pageOffset.absoluteValue
-
             HallSlideCard(
                 hall = hall,
                 occupiedCount = occupiedCount,
                 availableCount = availableCount,
                 onClick = { onHallClick(hall.id) },
                 modifier = Modifier.graphicsLayer {
+                    val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                    val absOffset = pageOffset.absoluteValue
                     val scale = 0.94f + 0.06f * (1f - absOffset)
                     scaleX = scale
                     scaleY = scale
@@ -1594,7 +1603,7 @@ fun AdminAlertStudentCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val sdf = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+    val sdf = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
     val expiryDateStr = sdf.format(Date(alert.expiryDateMillis))
 
     val (accentColor, bgColor, statusLabel) = when (alert.alertCategory) {

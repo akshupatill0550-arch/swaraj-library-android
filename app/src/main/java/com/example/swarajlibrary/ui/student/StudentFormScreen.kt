@@ -59,6 +59,7 @@ fun StudentFormScreen(
     var isLoading by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var isVacating by remember { mutableStateOf(false) }
     var showRenewDialog by remember { mutableStateOf(false) }
 
     // Form fields
@@ -75,11 +76,11 @@ fun StudentFormScreen(
     var saveError by remember { mutableStateOf("") }
 
     // Editable dates
-    var admissionDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-    var feeLastPaidMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var admissionDateMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var feeLastPaidMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val hall = HallConfig.getHall(selectedHallId)
-    val sdf = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+    val sdf = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
     fun showDatePicker(initialMillis: Long, onDateSelected: (Long) -> Unit) {
         val cal = Calendar.getInstance().apply { timeInMillis = initialMillis }
@@ -383,7 +384,7 @@ fun StudentFormScreen(
 
                     OutlinedTextField(
                         value = phone,
-                        onValueChange = { if (it.length <= 10) phone = it },
+                        onValueChange = { if (it.length <= 16) phone = it },
                         label = { Text("Phone Number (for WhatsApp & Seat Link)") },
                         leadingIcon = { Icon(Icons.Default.Phone, null, tint = NavyBlue) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -646,7 +647,13 @@ fun StudentFormScreen(
                         isSaving = true
                         saveError = ""
                         try {
-                            val newSeatNum = seatNum.toIntOrNull()?.coerceIn(1, hall.totalSeats) ?: seatNumber
+                            val parsedSeat = seatNum.trim().toIntOrNull()
+                            if (parsedSeat == null || parsedSeat !in 1..hall.totalSeats) {
+                                saveError = "Enter a valid seat number between 1 and ${hall.totalSeats} for ${hall.name}."
+                                isSaving = false
+                                return@launch
+                            }
+                            val newSeatNum = parsedSeat
                             val occupant = repository.findStudentAtSeat(selectedHallId, newSeatNum)
                             if (occupant != null && occupant.id != existingStudent?.id) {
                                 saveError = "Seat ${String.format("%02d", newSeatNum)} in ${hall.name} is already occupied by ${occupant.name}!"
@@ -727,9 +734,9 @@ fun StudentFormScreen(
     }
 
     if (showDeleteDialog) {
-        val currentSeatNum = seatNum.toIntOrNull() ?: seatNumber
+        val currentSeatNum = seatNum.trim().toIntOrNull()?.takeIf { it in 1..hall.totalSeats } ?: seatNumber
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
+            onDismissRequest = { if (!isVacating) showDeleteDialog = false },
             icon = { Icon(Icons.Default.Warning, null, tint = StatusRed) },
             title = { Text("Vacate Seat Permanently?") },
             text = {
@@ -738,33 +745,40 @@ fun StudentFormScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        try {
-                            existingStudent?.let {
-                                repository.vacateStudentSeat(
-                                    student = it.copy(
-                                        name = name.trim().ifBlank { it.name },
-                                        hallId = selectedHallId,
-                                        seatNumber = currentSeatNum
-                                    ),
-                                    libraryName = settings.libraryName
-                                )
+                TextButton(
+                    enabled = !isVacating,
+                    onClick = {
+                        if (isVacating) return@TextButton
+                        scope.launch {
+                            isVacating = true
+                            try {
+                                existingStudent?.let {
+                                    repository.vacateStudentSeat(
+                                        student = it.copy(
+                                            name = name.trim().ifBlank { it.name },
+                                            hallId = selectedHallId,
+                                            seatNumber = currentSeatNum
+                                        ),
+                                        libraryName = settings.libraryName
+                                    )
+                                }
+                                showDeleteDialog = false
+                                Toast.makeText(
+                                    context,
+                                    "Seat ${String.format("%02d", currentSeatNum)} vacated! Students & Admin notified.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                onBack()
+                            } catch (e: Exception) {
+                                isVacating = false
+                                Toast.makeText(context, "Vacate failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
                             }
-                            Toast.makeText(
-                                context,
-                                "Seat ${String.format("%02d", currentSeatNum)} vacated! Students & Admin notified.",
-                                Toast.LENGTH_LONG
-                            ).show()
-                            onBack()
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Vacate failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
                         }
                     }
-                }) { Text("Vacate & Notify", color = StatusRed, fontWeight = FontWeight.Bold) }
+                ) { Text(if (isVacating) "Vacating..." else "Vacate & Notify", color = StatusRed, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
+                TextButton(enabled = !isVacating, onClick = { showDeleteDialog = false }) { Text("Cancel") }
             }
         )
     }

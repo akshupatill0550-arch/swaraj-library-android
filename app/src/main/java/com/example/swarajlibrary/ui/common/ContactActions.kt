@@ -21,13 +21,18 @@ object ContactActions {
         }
     }
 
+    fun normalizeWhatsAppDigits(phone: String): String {
+        val trimmedDigits = phone.filter { it.isDigit() }.trimStart('0')
+        if (trimmedDigits.length < 10) return ""
+        return if (trimmedDigits.length == 10) "91$trimmedDigits" else trimmedDigits
+    }
+
     fun openWhatsApp(context: Context, phone: String, message: String = "") {
-        val digits = phone.filter { it.isDigit() }
-        if (digits.length < 10) {
+        val formatted = normalizeWhatsAppDigits(phone)
+        if (formatted.isEmpty()) {
             Toast.makeText(context, "Valid 10-digit phone number required", Toast.LENGTH_SHORT).show()
             return
         }
-        val formatted = if (digits.length == 10) "91$digits" else digits
         val encoded = Uri.encode(message)
         val url = if (message.isBlank()) {
             "https://wa.me/$formatted"

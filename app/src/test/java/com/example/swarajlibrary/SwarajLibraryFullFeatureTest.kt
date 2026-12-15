@@ -303,4 +303,15 @@ class SwarajLibraryFullFeatureTest {
         assertEquals(listOf("n3", "n4", "n5"), adminCenterVisible.map { it.id })
         assertEquals("9876543210", ReminderEngine.normalizePhone("+91 98765-43210"))
     }
+
+    // ─────────────────────────────────────────────
+    // 7. WHATSAPP & PHONE NORMALIZATION TEST
+    // ─────────────────────────────────────────────
+    @Test
+    fun testWhatsAppPhoneFormatting() {
+        assertEquals("919876543210", com.example.swarajlibrary.ui.common.ContactActions.normalizeWhatsAppDigits("9876543210"))
+        assertEquals("919876543210", com.example.swarajlibrary.ui.common.ContactActions.normalizeWhatsAppDigits("09876543210"))
+        assertEquals("919876543210", com.example.swarajlibrary.ui.common.ContactActions.normalizeWhatsAppDigits("+91 98765-43210"))
+        assertEquals("", com.example.swarajlibrary.ui.common.ContactActions.normalizeWhatsAppDigits("12345"))
+    }
 }
