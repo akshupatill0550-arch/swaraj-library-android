@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.swarajlibrary"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "3.1"
+        versionCode = 5
+        versionName = "3.2"
     }
 
     val keystorePropsFile = rootProject.file("keystore.properties")

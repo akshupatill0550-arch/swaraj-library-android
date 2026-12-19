@@ -47,7 +47,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NotificationCenterScreen(
     repository: FirestoreRepository,
@@ -257,9 +257,9 @@ fun NotificationCenterScreen(
 
                     if (selectedTab == 0 && (alerts.isNotEmpty() || hiddenAlertCount > 0)) {
                         Spacer(Modifier.height(8.dp))
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (isAdmin && alerts.isNotEmpty()) {
@@ -345,9 +345,9 @@ fun NotificationCenterScreen(
                         }
                     } else if (selectedTab == 1 && (visibleNotifs.isNotEmpty() || (!isAdmin && hiddenNoticeCount > 0))) {
                         Spacer(Modifier.height(8.dp))
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (visibleNotifs.isNotEmpty()) {

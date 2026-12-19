@@ -44,9 +44,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.swarajlibrary.data.*
@@ -67,7 +69,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.absoluteValue
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun DashboardScreen(
     repository: FirestoreRepository,
@@ -104,6 +106,8 @@ fun DashboardScreen(
     var showSecurityCenterDialog by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showLogoutConfirmDialog by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    val isCompactTopBar = LocalConfiguration.current.screenWidthDp < 440
 
     val upiIntegrity = remember(settings.upiId, vaultRefreshKey) {
         SecurityGuard.evaluateUpiIntegrity(
@@ -209,13 +213,15 @@ fun DashboardScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = White,
                                 fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 if (isAdmin) "Admin Mode" else "Student Portal",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = GoldLight,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -270,23 +276,61 @@ fun DashboardScreen(
                                 }
                             )
                         }
-                        IconButton(onClick = onOpenRevenue) {
-                            Icon(Icons.Default.CurrencyRupee, contentDescription = "Revenue & Payments", tint = GoldLight)
+                        if (isCompactTopBar) {
+                            IconButton(onClick = { showSettingsDialog = true }) {
+                                Icon(Icons.Default.Settings, contentDescription = "Library Settings", tint = White)
+                            }
+                            Box {
+                                IconButton(onClick = { showOverflowMenu = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More actions", tint = White)
+                                }
+                                DropdownMenu(
+                                    expanded = showOverflowMenu,
+                                    onDismissRequest = { showOverflowMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Revenue & Payments") },
+                                        leadingIcon = { Icon(Icons.Default.CurrencyRupee, null, tint = GoldDark) },
+                                        onClick = { showOverflowMenu = false; onOpenRevenue() }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Student Directory") },
+                                        leadingIcon = { Icon(Icons.Default.People, null, tint = NavyBlue) },
+                                        onClick = { showOverflowMenu = false; onViewAllStudents() }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Log Out", color = StatusRed) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Logout, null, tint = StatusRed) },
+                                        onClick = { showOverflowMenu = false; showLogoutConfirmDialog = true }
+                                    )
+                                }
+                            }
+                        } else {
+                            IconButton(onClick = onOpenRevenue) {
+                                Icon(Icons.Default.CurrencyRupee, contentDescription = "Revenue & Payments", tint = GoldLight)
+                            }
+                            IconButton(onClick = { showSettingsDialog = true }) {
+                                Icon(Icons.Default.Settings, contentDescription = "Library Settings", tint = White)
+                            }
+                            IconButton(onClick = onViewAllStudents) {
+                                Icon(Icons.Default.People, contentDescription = "All Students", tint = White)
+                            }
+                            IconButton(onClick = { showLogoutConfirmDialog = true }) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = "Log Out",
+                                    tint = White
+                                )
+                            }
                         }
-                        IconButton(onClick = { showSettingsDialog = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "Library Settings", tint = White)
+                    } else {
+                        IconButton(onClick = { showLogoutConfirmDialog = true }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = "Switch Portal",
+                                tint = White
+                            )
                         }
-                        IconButton(onClick = onViewAllStudents) {
-                            Icon(Icons.Default.People, contentDescription = "All Students", tint = White)
-                        }
-                    }
-
-                    IconButton(onClick = { showLogoutConfirmDialog = true }) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = if (isAdmin) "Log Out" else "Switch Portal",
-                            tint = White
-                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyBlue)
@@ -1103,12 +1147,14 @@ fun AdminQuickActionsRow(
     }
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Max),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Card(
             onClick = onOpenRevenue,
-            modifier = Modifier.weight(1.3f).shadow(2.dp, RoundedCornerShape(14.dp)),
+            modifier = Modifier.weight(1.3f).fillMaxHeight().shadow(2.dp, RoundedCornerShape(14.dp)),
             colors = CardDefaults.cardColors(containerColor = White),
             shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, LightGray)
@@ -1132,12 +1178,12 @@ fun AdminQuickActionsRow(
 
         Card(
             onClick = onViewAllStudents,
-            modifier = Modifier.weight(1f).shadow(2.dp, RoundedCornerShape(14.dp)),
+            modifier = Modifier.weight(1f).fillMaxHeight().shadow(2.dp, RoundedCornerShape(14.dp)),
             colors = CardDefaults.cardColors(containerColor = NavyBlue),
             shape = RoundedCornerShape(14.dp)
         ) {
             Row(
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier.fillMaxSize().padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
@@ -1301,7 +1347,7 @@ fun HallSlideCard(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .height(210.dp)
+            .heightIn(min = 200.dp)
             .bouncyPressScale(),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = NavyBlue),
@@ -1492,7 +1538,9 @@ fun StatsRow(
     }
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Max),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         ModernStatCard(
@@ -1501,7 +1549,7 @@ fun StatsRow(
             icon = Icons.Default.Chair,
             accentColor = NavyBlue,
             bgColor = Color(0xFFEEF2F6),
-            modifier = Modifier.weight(1f).staggeredEntrance(index = 0, delayStepMs = 60)
+            modifier = Modifier.weight(1f).fillMaxHeight().staggeredEntrance(index = 0, delayStepMs = 60)
         )
         ModernStatCard(
             label = "Available",
@@ -1509,7 +1557,7 @@ fun StatsRow(
             icon = Icons.Default.EventSeat,
             accentColor = StatusGreen,
             bgColor = StatusGreenLight,
-            modifier = Modifier.weight(1f).staggeredEntrance(index = 1, delayStepMs = 60)
+            modifier = Modifier.weight(1f).fillMaxHeight().staggeredEntrance(index = 1, delayStepMs = 60)
         )
         if (isAdmin) {
             ModernStatCard(
@@ -1518,7 +1566,7 @@ fun StatsRow(
                 icon = Icons.Default.CheckCircle,
                 accentColor = StatusBlue,
                 bgColor = StatusBlueLight,
-                modifier = Modifier.weight(1f).staggeredEntrance(index = 2, delayStepMs = 60)
+                modifier = Modifier.weight(1f).fillMaxHeight().staggeredEntrance(index = 2, delayStepMs = 60)
             )
         } else {
             ModernStatCard(
@@ -1527,7 +1575,7 @@ fun StatsRow(
                 icon = Icons.Default.Person,
                 accentColor = NavyBlue,
                 bgColor = Color(0xFFF1F5F9),
-                modifier = Modifier.weight(1f).staggeredEntrance(index = 2, delayStepMs = 60)
+                modifier = Modifier.weight(1f).fillMaxHeight().staggeredEntrance(index = 2, delayStepMs = 60)
             )
         }
     }
@@ -1549,7 +1597,9 @@ fun ModernStatCard(
         border = BorderStroke(1.dp, LightGray)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 11.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
@@ -1563,7 +1613,15 @@ fun ModernStatCard(
             }
             Spacer(Modifier.height(6.dp))
             AnimatedCounterText(targetValue = targetValue, fontSize = 20.sp, color = DarkGray, fontWeight = FontWeight.ExtraBold)
-            Text(label, fontSize = 10.sp, color = MediumGray, fontWeight = FontWeight.Bold)
+            Text(
+                label,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                color = MediumGray,
+                fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 2
+            )
         }
     }
 }
@@ -1671,11 +1729,24 @@ fun AdminAlertStudentCard(
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (alert.student.phone.isNotBlank()) {
+                    FilledTonalButton(
+                        onClick = { ContactActions.dialPhone(context, alert.student.phone) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFFE0F2FE)),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Default.Call, null, tint = StatusBlue, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Call", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = StatusBlue, maxLines = 1)
+                    }
+
                     FilledTonalButton(
                         onClick = {
                             val msg = ReminderEngine.buildWhatsAppFeeReminderText(
@@ -1687,12 +1758,12 @@ fun AdminAlertStudentCard(
                         },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusGreenLight),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Chat, null, tint = StatusGreenDark, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("WhatsApp", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = StatusGreenDark)
+                        Text("WhatsApp", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = StatusGreenDark, maxLines = 1)
                     }
                 }
 
@@ -1700,24 +1771,24 @@ fun AdminAlertStudentCard(
                     onClick = onNotifyApp,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusBlueLight),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Icon(Icons.Default.Notifications, null, tint = StatusBlue, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Notify App", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = StatusBlue)
+                    Text("Notify", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = StatusBlue, maxLines = 1)
                 }
 
                 FilledTonalButton(
                     onClick = onRenew,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFFFEF3C7)),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Icon(Icons.Default.Refresh, null, tint = GoldDark, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Renew", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = GoldDark)
+                    Text("Renew", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = GoldDark, maxLines = 1)
                 }
             }
         }

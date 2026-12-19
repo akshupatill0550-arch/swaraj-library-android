@@ -32,7 +32,7 @@ import com.example.swarajlibrary.ui.animations.*
 import com.example.swarajlibrary.ui.common.ContactActions
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun StudentListScreen(
     repository: FirestoreRepository,
@@ -375,19 +375,23 @@ fun ModernStudentListItem(
 
             HorizontalDivider(color = LightGray.copy(alpha = 0.5f))
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     "Monthly: ₹${student.feeAmount}",
                     color = GoldDark,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.CenterVertically)
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Surface(
                         onClick = onSendAppAlert,
                         color = Color(0xFFFEF3C7),

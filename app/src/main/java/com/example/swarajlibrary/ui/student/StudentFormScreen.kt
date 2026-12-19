@@ -162,11 +162,18 @@ fun StudentFormScreen(
             return@Scaffold
         }
 
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(OffWhite)
                 .padding(padding)
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -252,8 +259,54 @@ fun StudentFormScreen(
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, LightGray)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Reminders & Fee Receipt", fontWeight = FontWeight.Bold, color = NavyBlue, fontSize = 14.sp)
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Contact, Reminders & Receipt", fontWeight = FontWeight.Bold, color = NavyBlue, fontSize = 14.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Call Student Directly
+                            FilledTonalButton(
+                                onClick = { ContactActions.dialPhone(context, phone) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusBlueLight),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                            ) {
+                                Icon(Icons.Default.Call, null, tint = StatusBlue, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Call Student", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = StatusBlue, maxLines = 1)
+                            }
+
+                            // WhatsApp Fee Reminder
+                            FilledTonalButton(
+                                onClick = {
+                                    val msg = ReminderEngine.buildWhatsAppFeeReminderText(
+                                        student = existingStudent!!.copy(
+                                            name = name.trim().ifBlank { existingStudent!!.name },
+                                            hallId = selectedHallId,
+                                            seatNumber = seatNum.toIntOrNull() ?: seatNumber,
+                                            feeAmount = hall.monthlyFee,
+                                            feeLastPaidDate = feeLastPaidMillis,
+                                            feeStatus = feeStatus,
+                                            shift = shift
+                                        ),
+                                        libraryName = settings.libraryName,
+                                        upiId = settings.upiId
+                                    )
+                                    ContactActions.openWhatsApp(context, phone, msg)
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusGreenLight),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Chat, null, tint = StatusGreenDark, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("WhatsApp", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = StatusGreenDark, maxLines = 1)
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -292,41 +345,13 @@ fun StudentFormScreen(
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusBlueLight),
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFFEEF2FF)),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) {
-                                Icon(Icons.Default.NotificationsActive, null, tint = StatusBlue, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("App Alert", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StatusBlue)
-                            }
-
-                            // WhatsApp Fee Reminder
-                            FilledTonalButton(
-                                onClick = {
-                                    val msg = ReminderEngine.buildWhatsAppFeeReminderText(
-                                        student = existingStudent!!.copy(
-                                            name = name.trim().ifBlank { existingStudent!!.name },
-                                            hallId = selectedHallId,
-                                            seatNumber = seatNum.toIntOrNull() ?: seatNumber,
-                                            feeAmount = hall.monthlyFee,
-                                            feeLastPaidDate = feeLastPaidMillis,
-                                            feeStatus = feeStatus,
-                                            shift = shift
-                                        ),
-                                        libraryName = settings.libraryName,
-                                        upiId = settings.upiId
-                                    )
-                                    ContactActions.openWhatsApp(context, phone, msg)
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusGreenLight),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Chat, null, tint = StatusGreenDark, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("WA Remind", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StatusGreenDark)
+                                Icon(Icons.Default.NotificationsActive, null, tint = NavyBlue, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("App Alert", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NavyBlue, maxLines = 1)
                             }
 
                             // Share Fee Receipt
@@ -350,11 +375,11 @@ fun StudentFormScreen(
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFFFEF3C7)),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) {
-                                Icon(Icons.Default.Receipt, null, tint = GoldDark, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Receipt", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GoldDark)
+                                Icon(Icons.Default.Receipt, null, tint = GoldDark, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Fee Receipt", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = GoldDark, maxLines = 1)
                             }
                         }
                     }
@@ -385,8 +410,15 @@ fun StudentFormScreen(
                     OutlinedTextField(
                         value = phone,
                         onValueChange = { if (it.length <= 16) phone = it },
-                        label = { Text("Phone Number (for WhatsApp & Seat Link)") },
+                        label = { Text("Phone Number (for Call, WhatsApp & Seat Link)") },
                         leadingIcon = { Icon(Icons.Default.Phone, null, tint = NavyBlue) },
+                        trailingIcon = {
+                            if (phone.count { it.isDigit() } >= 10) {
+                                IconButton(onClick = { ContactActions.dialPhone(context, phone) }) {
+                                    Icon(Icons.Default.Call, contentDescription = "Call student", tint = StatusBlue)
+                                }
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -730,6 +762,7 @@ fun StudentFormScreen(
             }
 
             Spacer(Modifier.height(16.dp))
+        }
         }
     }
 

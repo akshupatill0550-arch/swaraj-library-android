@@ -119,7 +119,7 @@ fun LaunchSplashOverlay(
     val lineBrush = remember { Brush.horizontalGradient(listOf(Color.Transparent, Gold, GoldLight, Color.Transparent)) }
     val interactionSource = remember { MutableInteractionSource() }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .clickable(
@@ -128,6 +128,13 @@ fun LaunchSplashOverlay(
             ) { finishOnce() },
         contentAlignment = Alignment.Center
     ) {
+        val isNarrowWidth = maxWidth < 360.dp
+        val isCompact = maxHeight < 640.dp || isNarrowWidth
+        val emblemBoxSize = if (isCompact) 126.dp else 164.dp
+        val innerCircleSize = if (isCompact) 68.dp else 86.dp
+        val bookIconSize = if (isCompact) 34.dp else 44.dp
+        val titleSize = if (isNarrowWidth) 23.sp else 29.sp
+
         AuroraCanvasBackground(
             modifier = Modifier.fillMaxSize(),
             intense = true,
@@ -139,10 +146,11 @@ fun LaunchSplashOverlay(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 28.dp)
+                .systemBarsPadding()
+                .padding(horizontal = 24.dp)
         ) {
             Box(
-                modifier = Modifier.size(164.dp),
+                modifier = Modifier.size(emblemBoxSize),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -198,7 +206,7 @@ fun LaunchSplashOverlay(
                             scaleX = emblemScale.value
                             scaleY = emblemScale.value
                         }
-                        .size(86.dp)
+                        .size(innerCircleSize)
                         .clip(CircleShape)
                         .background(emblemBgBrush),
                     contentAlignment = Alignment.Center
@@ -207,12 +215,12 @@ fun LaunchSplashOverlay(
                         Icons.AutoMirrored.Filled.MenuBook,
                         contentDescription = "Swaraj Library",
                         tint = Gold,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(bookIconSize)
                     )
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(if (isCompact) 14.dp else 22.dp))
 
             AnimatedVisibility(
                 visible = showTitle,
@@ -222,9 +230,9 @@ fun LaunchSplashOverlay(
                     Text(
                         text = "SWARAJ LIBRARY",
                         color = White,
-                        fontSize = 29.sp,
+                        fontSize = titleSize,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.6.sp,
+                        letterSpacing = if (isNarrowWidth) 1.5.sp else 2.6.sp,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(8.dp))
@@ -260,7 +268,7 @@ fun LaunchSplashOverlay(
                 }
             }
 
-            Spacer(Modifier.height(34.dp))
+            Spacer(Modifier.height(if (isCompact) 18.dp else 34.dp))
 
             AnimatedVisibility(
                 visible = showFooter,

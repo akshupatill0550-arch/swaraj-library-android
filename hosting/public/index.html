@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Swaraj Library — Official Android App (v3.2)</title>
+  <style>
+    :root {
+      --navy: #0f172a;
+      --navy-card: #1e293b;
+      --gold: #eab308;
+      --gold-light: #fef08a;
+      --green: #22c55e;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --border: rgba(255, 255, 255, 0.14);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #1e3a8a 0%, var(--navy) 62%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px 16px 40px;
+      display: flex;
+      justify-content: center;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 520px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .hero {
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(234, 179, 8, 0.4);
+      border-radius: 22px;
+      padding: 24px 20px;
+      text-align: center;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+    .badge {
+      display: inline-block;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      background: rgba(234, 179, 8, 0.16);
+      color: var(--gold-light);
+      border: 1px solid rgba(234, 179, 8, 0.45);
+      margin-bottom: 12px;
+    }
+    h1 {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      margin-bottom: 6px;
+    }
+    .sub {
+      color: var(--muted);
+      font-size: 13.5px;
+      line-height: 1.5;
+      margin-bottom: 18px;
+    }
+    .btn-primary {
+      display: block;
+      width: 100%;
+      background: linear-gradient(135deg, #facc15, #ca8a04);
+      color: #0f172a;
+      text-decoration: none;
+      font-weight: 800;
+      font-size: 16px;
+      padding: 15px 18px;
+      border-radius: 14px;
+      box-shadow: 0 8px 24px rgba(234, 179, 8, 0.32);
+      transition: transform 0.15s ease;
+    }
+    .btn-primary:active { transform: scale(0.98); }
+    .meta {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .mirrors {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
+      flex-wrap: wrap;
+    }
+    .btn-alt {
+      flex: 1;
+      min-width: 140px;
+      text-align: center;
+      text-decoration: none;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .card {
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+    }
+    .card h2 {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--gold-light);
+      margin-bottom: 10px;
+    }
+    .step {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.5;
+      padding: 8px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .step:last-child { border-bottom: none; padding-bottom: 0; }
+    .step strong { color: #ffffff; }
+    .live-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      margin-right: 6px;
+    }
+    .footer {
+      text-align: center;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="hero">
+      <div class="badge">5 STUDY HALLS &bull; 358 DESKS &bull; LIVE SYNC</div>
+      <h1>Swaraj Library App</h1>
+      <p class="sub">
+        Version 3.2 &bull; Signed Release APK (~17.1 MB)<br/>
+        Real-time seat availability, fee reminders &amp; instant hall updates.
+      </p>
+
+      <a class="btn-primary" href="https://drive.usercontent.google.com/download?id=1UPYmDfszE0R4o_ln6SVAqQ8f5qHxbJIC&amp;export=download&amp;confirm=t">
+        Download APK (17.1 MB)
+      </a>
+      <div class="meta">Fast Google CDN Direct Download &bull; Safe Signed Release</div>
+
+      <div class="mirrors">
+        <a class="btn-alt" href="https://drive.google.com/file/d/1UPYmDfszE0R4o_ln6SVAqQ8f5qHxbJIC/view?usp=sharing">
+          Google Drive Preview
+        </a>
+        <a class="btn-alt" href="https://github.com/akshupatill0550-arch/swaraj-library-android/releases/download/v3.2/SwarajLibrary-v3.2.apk">
+          GitHub Mirror
+        </a>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>How to Install (If Your Phone Shows a Security Prompt)</h2>
+      <div class="step">
+        <strong>1. Browser / Chrome Permission:</strong> When prompted <em>"Allow from this source"</em>, tap <strong>Settings</strong> &rarr; turn <strong>ON</strong> &rarr; go back &rarr; <strong>Install</strong>.
+      </div>
+      <div class="step">
+        <strong>2. Samsung Phones (Auto Blocker):</strong> If Samsung blocks installation, open <strong>Settings &rarr; Security and privacy &rarr; Auto Blocker &rarr; Turn OFF</strong>, install the app, then turn Auto Blocker back ON.
+      </div>
+      <div class="step">
+        <strong>3. Google Play Protect Popup:</strong> Tap <strong>More details</strong> (or <strong>Scan app</strong>) &rarr; <strong>Install anyway</strong>.
+      </div>
+      <div class="step">
+        <strong>4. Upgrading from Old Test App:</strong> If an old version fails with <em>"conflicts with existing package"</em>, uninstall the old test copy once before installing v3.2.
+      </div>
+    </section>
+
+    <div class="footer">
+      <span class="live-dot"></span>Connected to Swaraj Library Cloud Database
+    </div>
+  </main>
+</body>
+</html>

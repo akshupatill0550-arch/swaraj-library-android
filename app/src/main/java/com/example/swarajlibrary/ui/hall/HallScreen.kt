@@ -25,8 +25,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.example.swarajlibrary.data.FirestoreRepository
 import com.example.swarajlibrary.data.HallConfig
 import com.example.swarajlibrary.data.LibrarySettings
@@ -53,7 +56,7 @@ import com.example.swarajlibrary.ui.animations.*
 import com.example.swarajlibrary.ui.common.ContactActions
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HallScreen(
     hallId: Int,
@@ -251,11 +254,11 @@ fun HallScreen(
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Legend (fixed DarkGray text on White surface!)
-                    Row(
+                    // Legend (wraps cleanly on narrow phones or large fonts)
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ModernLegendItem(color = SeatAvailable, label = "Available", borderColor = SeatAvailableBorder, textColor = DarkGray)
                         ModernLegendItem(color = SeatOccupied, label = "Occupied", textColor = DarkGray)
@@ -295,31 +298,38 @@ fun HallScreen(
                     }
                 }
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(5),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp),
-                    contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(displayedSeats, key = { it }) { seatNum ->
-                        val student = seatMap[seatNum]
-                        ModernSeatCell(
-                            seatNumber = seatNum,
-                            student = student,
-                            isAdmin = isAdmin,
-                            isNewlyVacated = seatNum in newlyVacatedSeats,
-                            repository = repository,
-                            onClick = {
-                                if (isAdmin) {
-                                    onSeatClick(hallId, seatNum, student?.id)
-                                } else {
-                                    selectedSeatForStudent = seatNum
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val gridColumns = when {
+                        maxWidth < 340.dp -> 4
+                        maxWidth <= 540.dp -> 5
+                        else -> (maxWidth / 76.dp).toInt().coerceIn(6, 10)
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(gridColumns),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = if (maxWidth < 340.dp) 10.dp else 14.dp),
+                        contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (maxWidth < 340.dp) 8.dp else 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (maxWidth < 340.dp) 8.dp else 10.dp)
+                    ) {
+                        items(displayedSeats, key = { it }) { seatNum ->
+                            val student = seatMap[seatNum]
+                            ModernSeatCell(
+                                seatNumber = seatNum,
+                                student = student,
+                                isAdmin = isAdmin,
+                                isNewlyVacated = seatNum in newlyVacatedSeats,
+                                repository = repository,
+                                onClick = {
+                                    if (isAdmin) {
+                                        onSeatClick(hallId, seatNum, student?.id)
+                                    } else {
+                                        selectedSeatForStudent = seatNum
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
@@ -332,54 +342,58 @@ fun HallScreen(
         val student = seatMap[seatNum]
         val isOccupied = student != null
 
-        AlertDialog(
-            onDismissRequest = { selectedSeatForStudent = null },
-            shape = RoundedCornerShape(20.dp),
-            containerColor = White,
-            icon = {
-                Box(
-                    modifier = Modifier
-                        .size(60.dp)
-                        .clip(CircleShape)
-                        .background(if (isOccupied) NavyBlue else StatusGreenLight)
-                        .border(2.dp, if (isOccupied) Gold else StatusGreen, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        String.format("%02d", seatNum),
-                        color = if (isOccupied) GoldLight else StatusGreen,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 22.sp
-                    )
-                }
-            },
-            title = {
-                Text(
-                    text = "${hall.name} • Seat ${String.format("%02d", seatNum)}",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 18.sp,
-                    color = NavyBlue,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            text = {
+        Dialog(onDismissRequest = { selectedSeatForStudent = null }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = White,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 400.dp)
+            ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(if (isOccupied) NavyBlue else StatusGreenLight)
+                            .border(2.dp, if (isOccupied) Gold else StatusGreen, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            String.format("%02d", seatNum),
+                            color = if (isOccupied) GoldLight else StatusGreen,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 20.sp
+                        )
+                    }
+                    Text(
+                        text = "${hall.name} • Seat ${String.format("%02d", seatNum)}",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp,
+                        color = NavyBlue,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Surface(
                         color = if (isOccupied) Color(0xFFF1F5F9) else StatusGreenLight,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     if (isOccupied) Icons.Default.Lock else Icons.Default.CheckCircle,
                                     null,
                                     tint = if (isOccupied) NavyBlue else StatusGreen,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
@@ -404,8 +418,8 @@ fun HallScreen(
                         }
                     }
 
-                    Text("Included Amenities:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DarkGray)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Included Amenities:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DarkGray)
                         AmenityRow("⚡ High Speed 5G WiFi & Mobile Charging")
                         AmenityRow("💡 Ergonomic Desk with LED Reading Light")
                         AmenityRow("💧 Pure Filtered Drinking Water")
@@ -413,33 +427,55 @@ fun HallScreen(
                     }
 
                     if (!isOccupied && settings.adminPhone.isNotBlank()) {
-                        FilledTonalButton(
-                            onClick = {
-                                val inquiry = "Hello, I want to book *${hall.name}, Seat ${String.format("%02d", seatNum)}* (₹${hall.monthlyFee}/mo) at ${settings.libraryName}. Is it free?"
-                                ContactActions.openWhatsApp(context, settings.adminPhone, inquiry)
-                            },
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusGreenLight),
-                            shape = RoundedCornerShape(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Chat, null, tint = StatusGreenDark, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Book / Inquire on WhatsApp", color = StatusGreenDark, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            FilledTonalButton(
+                                onClick = { ContactActions.dialPhone(context, settings.adminPhone) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusBlueLight),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.Call, null, tint = StatusBlue, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Call", color = StatusBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    val inquiry = "Hello, I want to book *${hall.name}, Seat ${String.format("%02d", seatNum)}* (₹${hall.monthlyFee}/mo) at ${settings.libraryName}. Is it free?"
+                                    ContactActions.openWhatsApp(context, settings.adminPhone, inquiry)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = StatusGreenLight),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Chat, null, tint = StatusGreenDark, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("WhatsApp", color = StatusGreenDark, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                            }
                         }
                     }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { selectedSeatForStudent = null },
-                    colors = ButtonDefaults.buttonColors(containerColor = NavyBlue),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Close", color = White, fontWeight = FontWeight.Bold)
+
+                    Button(
+                        onClick = { selectedSeatForStudent = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyBlue),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                    ) {
+                        Text("Close", color = White, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
-        )
+        }
     }
 }
 

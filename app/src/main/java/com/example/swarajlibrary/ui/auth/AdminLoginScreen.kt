@@ -74,19 +74,31 @@ fun AdminLoginScreen(
             showParticles = true
         )
 
-        IconButton(onClick = onBack, modifier = Modifier.padding(8.dp)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = White)
-        }
-
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.Center)
-                .verticalScroll(rememberScrollState())
-                .padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .fillMaxSize()
+                .systemBarsPadding()
+                .imePadding()
         ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = White)
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .align(Alignment.Center)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 56.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             FloatingHeroEmblem(size = 96.dp, accentColor = Gold) {
                 Icon(Icons.Default.AdminPanelSettings, null, tint = Gold, modifier = Modifier.size(42.dp))
             }
@@ -246,6 +258,7 @@ fun AdminLoginScreen(
                         Text("Change Password", color = NavyBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
+            }
             }
         }
     }

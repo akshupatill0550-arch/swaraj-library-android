@@ -19,5 +19,6 @@ keystore.properties
 *.keystore
 *.apk
 *.aab
+hosting/public/*.apk
 .firebase/
 firebase-debug.log*
