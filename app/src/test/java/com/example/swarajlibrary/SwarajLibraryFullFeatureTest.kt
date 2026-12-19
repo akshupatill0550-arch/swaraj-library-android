@@ -314,4 +314,54 @@ class SwarajLibraryFullFeatureTest {
         assertEquals("919876543210", com.example.swarajlibrary.ui.common.ContactActions.normalizeWhatsAppDigits("+91 98765-43210"))
         assertEquals("", com.example.swarajlibrary.ui.common.ContactActions.normalizeWhatsAppDigits("12345"))
     }
+
+    // ─────────────────────────────────────────────
+    // 8. IN-APP UPDATER MANIFEST & SECURITY TESTS
+    // ─────────────────────────────────────────────
+    @Test
+    fun testInAppUpdateManifestAndSecurityValidation() {
+        val sampleJson = """
+            {
+              "latestVersionCode": 7,
+              "latestVersionName": "3.4",
+              "apkUrl": "https://drive.usercontent.google.com/download?id=1UPYmDfszE0R4o_ln6SVAqQ8f5qHxbJIC&export=download&confirm=t",
+              "portalUrl": "https://swaraj-library-akshu.web.app",
+              "apkSizeBytes": 17098201,
+              "apkSha256": "1be1233931fd6151ac95695fc6ef73e425a7ac6f8849b0152167cf14a6464949",
+              "releaseNotes": "Faster alerts\nBug fixes",
+              "minRequiredVersionCode": 6
+            }
+        """.trimIndent()
+
+        val manifest = com.example.swarajlibrary.update.AppUpdateManager.parseManifestJson(sampleJson)
+        assertNotNull(manifest)
+        assertEquals(7, manifest!!.latestVersionCode)
+        assertEquals("3.4", manifest.latestVersionName)
+        assertEquals(17098201L, manifest.apkSizeBytes)
+        assertEquals("Faster alerts\nBug fixes", manifest.releaseNotes)
+        assertTrue(manifest.isUpdateAvailable(6))
+        assertFalse(manifest.isUpdateAvailable(7))
+        assertFalse(manifest.isMandatory(6))
+        assertTrue(manifest.isMandatory(5))
+
+        val outcomeNewer = com.example.swarajlibrary.update.AppUpdateManager.evaluateUpdate(manifest, 6, "3.3")
+        assertTrue(outcomeNewer is com.example.swarajlibrary.update.UpdateCheckOutcome.Available)
+
+        val outcomeSame = com.example.swarajlibrary.update.AppUpdateManager.evaluateUpdate(manifest, 7, "3.4")
+        assertTrue(outcomeSame is com.example.swarajlibrary.update.UpdateCheckOutcome.UpToDate)
+
+        // Security: reject plain HTTP or untrusted third-party APK domains
+        assertFalse(com.example.swarajlibrary.update.AppUpdateManager.isTrustedHttpsUrl("http://drive.usercontent.google.com/app.apk"))
+        assertFalse(com.example.swarajlibrary.update.AppUpdateManager.isTrustedHttpsUrl("https://evil-mirror.example.com/fake.apk"))
+        assertTrue(com.example.swarajlibrary.update.AppUpdateManager.isTrustedHttpsUrl("https://swaraj-library-akshu.web.app/version.json"))
+
+        val tamperedJson = sampleJson.replace("drive.usercontent.google.com", "evil.example.org")
+        assertNull(com.example.swarajlibrary.update.AppUpdateManager.parseManifestJson(tamperedJson))
+
+        val badHashJson = sampleJson.replace(
+            "1be1233931fd6151ac95695fc6ef73e425a7ac6f8849b0152167cf14a6464949",
+            "not-a-sha256"
+        )
+        assertNull(com.example.swarajlibrary.update.AppUpdateManager.parseManifestJson(badHashJson))
+    }
 }

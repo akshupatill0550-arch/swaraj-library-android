@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.swarajlibrary.BuildConfig
 import com.example.swarajlibrary.data.*
 import com.example.swarajlibrary.notifications.DevicePreferences
 import com.example.swarajlibrary.notifications.MembershipReminderWorker
@@ -62,6 +63,8 @@ import com.example.swarajlibrary.theme.*
 import com.example.swarajlibrary.ui.animations.*
 import com.example.swarajlibrary.ui.auth.ChangeAdminPasswordDialog
 import com.example.swarajlibrary.ui.common.ContactActions
+import com.example.swarajlibrary.ui.update.*
+import com.example.swarajlibrary.update.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -107,6 +110,10 @@ fun DashboardScreen(
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showLogoutConfirmDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var availableUpdateManifest by remember { mutableStateOf<AppUpdateManifest?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateBannerDismissed by rememberSaveable { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
     val isCompactTopBar = LocalConfiguration.current.screenWidthDp < 440
 
     val upiIntegrity = remember(settings.upiId, vaultRefreshKey) {
@@ -158,6 +165,21 @@ fun DashboardScreen(
         if (allStudents.isNotEmpty() || firestoreNotifs.isNotEmpty()) {
             delay(850L)
             MembershipReminderWorker.runCheckNow(context, forceResend = false)
+        }
+    }
+
+    // Check hosted version.json in the background for app updates
+    LaunchedEffect(Unit) {
+        delay(1100L)
+        isCheckingUpdate = true
+        try {
+            when (val res = AppUpdateManager.checkForUpdates()) {
+                is UpdateCheckOutcome.Available -> availableUpdateManifest = res.manifest
+                is UpdateCheckOutcome.UpToDate -> availableUpdateManifest = null
+                is UpdateCheckOutcome.Error -> {}
+            }
+        } finally {
+            isCheckingUpdate = false
         }
     }
 
@@ -299,6 +321,11 @@ fun DashboardScreen(
                                         onClick = { showOverflowMenu = false; onViewAllStudents() }
                                     )
                                     DropdownMenuItem(
+                                        text = { Text("Check App Updates") },
+                                        leadingIcon = { Icon(Icons.Default.SystemUpdate, null, tint = GoldDark) },
+                                        onClick = { showOverflowMenu = false; showUpdateDialog = true }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("Log Out", color = StatusRed) },
                                         leadingIcon = { Icon(Icons.AutoMirrored.Filled.Logout, null, tint = StatusRed) },
                                         onClick = { showOverflowMenu = false; showLogoutConfirmDialog = true }
@@ -352,6 +379,23 @@ fun DashboardScreen(
                     syncState = syncState,
                     onBellClick = onOpenNotifications
                 )
+            }
+
+            // In-App Update Available Banner (when a newer verified build is published)
+            val updateManifest = availableUpdateManifest
+            if (updateManifest != null &&
+                updateManifest.isUpdateAvailable(BuildConfig.VERSION_CODE) &&
+                (!updateBannerDismissed || updateManifest.isMandatory(BuildConfig.VERSION_CODE))
+            ) {
+                item {
+                    AppUpdateBannerCard(
+                        manifest = updateManifest,
+                        isMandatory = updateManifest.isMandatory(BuildConfig.VERSION_CODE),
+                        onUpdateNow = { showUpdateDialog = true },
+                        onDismiss = { updateBannerDismissed = true },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
             }
 
             // Security Tamper Warning if Cloud UPI was altered outside this Admin device
@@ -544,6 +588,16 @@ fun DashboardScreen(
                     }
                 }
             }
+
+            // Built-in App Version & Update Card (accessible for both Admin & Students)
+            item {
+                AppVersionFooterCard(
+                    availableManifest = availableUpdateManifest,
+                    isChecking = isCheckingUpdate,
+                    onCheckUpdates = { showUpdateDialog = true },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
         }
     }
 
@@ -734,6 +788,17 @@ fun DashboardScreen(
                     Text("Stay")
                 }
             }
+        )
+    }
+
+    if (showUpdateDialog) {
+        AppUpdateDialog(
+            initialManifest = availableUpdateManifest,
+            onManifestLoaded = { loaded ->
+                availableUpdateManifest = loaded
+                if (loaded == null) updateBannerDismissed = false
+            },
+            onDismiss = { showUpdateDialog = false }
         )
     }
 }
