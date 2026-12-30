@@ -1,10 +1,10 @@
 {
-  "latestVersionCode": 6,
-  "latestVersionName": "3.3",
+  "latestVersionCode": 7,
+  "latestVersionName": "3.4",
   "apkUrl": "https://drive.usercontent.google.com/download?id=1UPYmDfszE0R4o_ln6SVAqQ8f5qHxbJIC&export=download&confirm=t",
   "portalUrl": "https://swaraj-library-akshu.web.app",
-  "apkSizeBytes": 17131527,
-  "apkSha256": "fb760203cad07575fe7eceeebed633ef95ad04b033d75de67bba147e9271c18a",
-  "releaseNotes": "Added built-in In-App Updater with SHA-256 & signing certificate verification, one-tap student calling, and responsive scaling across all phone sizes.",
+  "apkSizeBytes": 17147903,
+  "apkSha256": "125f06a803acbf5b8d4abd663285549e9cce70775caaf988c99a36b89bddcee9",
+  "releaseNotes": "Verified at 330-student scale across 5 halls: eliminated per-recomposition Firestore listener churn via shared hot streams, removed 100-payment & 60-notice limits, added atomic WriteBatch bulk notifications, capped dashboard alerts cleanly, fixed New Year (2026->2027) & DST midnight date rollovers, and added MARKED_PAID payment logging.",
   "minRequiredVersionCode": 1
 }

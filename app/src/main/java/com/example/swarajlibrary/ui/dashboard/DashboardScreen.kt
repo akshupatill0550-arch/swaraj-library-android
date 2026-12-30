@@ -63,6 +63,7 @@ import com.example.swarajlibrary.theme.*
 import com.example.swarajlibrary.ui.animations.*
 import com.example.swarajlibrary.ui.auth.ChangeAdminPasswordDialog
 import com.example.swarajlibrary.ui.common.ContactActions
+import com.example.swarajlibrary.ui.common.rememberCurrentDayMidnight
 import com.example.swarajlibrary.ui.update.*
 import com.example.swarajlibrary.update.*
 import kotlinx.coroutines.delay
@@ -114,7 +115,10 @@ fun DashboardScreen(
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateBannerDismissed by rememberSaveable { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    val expandedAlertSections = remember { mutableStateMapOf<String, Boolean>() }
+    val renewingStudentIds = remember { mutableStateListOf<String>() }
     val isCompactTopBar = LocalConfiguration.current.screenWidthDp < 440
+    val currentDayMidnight = rememberCurrentDayMidnight()
 
     val upiIntegrity = remember(settings.upiId, vaultRefreshKey) {
         SecurityGuard.evaluateUpiIntegrity(
@@ -128,11 +132,11 @@ fun DashboardScreen(
         if (isAdmin) null else MembershipReminderWorker.resolveLinkedStudent(context, allStudents)
     }
 
-    val rawAlerts = remember(allStudents, settings, linkedStudent, isAdmin) {
+    val rawAlerts = remember(allStudents, settings, linkedStudent, isAdmin, currentDayMidnight) {
         if (isAdmin) {
-            ReminderEngine.generateAlerts(allStudents, settings.reminderDaysBefore)
+            ReminderEngine.generateAlerts(allStudents, settings.reminderDaysBefore, todayMidnight = currentDayMidnight)
         } else if (linkedStudent != null) {
-            ReminderEngine.generateAlerts(listOf(linkedStudent), settings.reminderDaysBefore)
+            ReminderEngine.generateAlerts(listOf(linkedStudent), settings.reminderDaysBefore, todayMidnight = currentDayMidnight)
         } else {
             emptyList()
         }
@@ -377,6 +381,7 @@ fun DashboardScreen(
                     isAdmin = isAdmin,
                     unreadCount = unreadAlertCount,
                     syncState = syncState,
+                    dayMidnight = currentDayMidnight,
                     onBellClick = onOpenNotifications
                 )
             }
@@ -450,6 +455,7 @@ fun DashboardScreen(
                     StudentMembershipTrackerCard(
                         linkedStudent = linkedStudent,
                         settings = settings,
+                        todayMidnight = currentDayMidnight,
                         onLinkClick = { showLinkSeatDialog = true },
                         onUnlinkClick = {
                             DevicePreferences.clearLinkedStudent(context)
@@ -482,6 +488,7 @@ fun DashboardScreen(
                     allStudents = allStudents,
                     repository = repository,
                     isAdmin = isAdmin,
+                    todayMidnight = currentDayMidnight,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
@@ -496,6 +503,7 @@ fun DashboardScreen(
                         onViewAllStudents = onViewAllStudents,
                         onOpenAlerts = onOpenNotifications,
                         alertCount = alerts.size,
+                        todayMidnight = currentDayMidnight,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                 }
@@ -543,6 +551,12 @@ fun DashboardScreen(
                     )
                 )
                 alertSections.filter { it.alerts.isNotEmpty() }.forEach { section ->
+                    val sectionExpanded = expandedAlertSections[section.title] == true
+                    val visibleAlerts = if (sectionExpanded || section.alerts.size <= 10) {
+                        section.alerts
+                    } else {
+                        section.alerts.take(10)
+                    }
                     item {
                         SectionTitleRow(
                             icon = section.icon,
@@ -550,12 +564,14 @@ fun DashboardScreen(
                             title = section.title
                         )
                     }
-                    items(section.alerts, key = { it.id }) { alert ->
+                    items(visibleAlerts, key = { it.id }) { alert ->
                         AdminAlertStudentCard(
                             alert = alert,
                             settings = settings,
                             onEdit = { onEditStudent(alert.student) },
                             onRenew = {
+                                if (renewingStudentIds.contains(alert.student.id)) return@AdminAlertStudentCard
+                                renewingStudentIds.add(alert.student.id)
                                 scope.launch {
                                     try {
                                         repository.renewStudentMembership(
@@ -571,6 +587,8 @@ fun DashboardScreen(
                                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     } catch (e: Exception) {
                                         Toast.makeText(context, "Error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                                    } finally {
+                                        renewingStudentIds.remove(alert.student.id)
                                     }
                                 }
                             },
@@ -585,6 +603,21 @@ fun DashboardScreen(
                             },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
+                    }
+                    if (section.alerts.size > 10) {
+                        item(key = "toggle_${section.title}") {
+                            TextButton(
+                                onClick = { expandedAlertSections[section.title] = !sectionExpanded },
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            ) {
+                                Text(
+                                    text = if (sectionExpanded) "Show Less" else "Show All ${section.alerts.size} (${section.alerts.size - 10} more)",
+                                    color = NavyBlue,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -842,10 +875,11 @@ fun HeaderWelcomeBanner(
     isAdmin: Boolean,
     unreadCount: Int,
     syncState: SyncState,
+    dayMidnight: Long = ReminderEngine.toMidnight(System.currentTimeMillis()),
     onBellClick: () -> Unit
 ) {
-    val sdf = remember { SimpleDateFormat("EEEE, dd MMMM", Locale.getDefault()) }
-    val currentDate = sdf.format(Date())
+    val sdf = remember { SimpleDateFormat("EEEE, dd MMM yyyy", Locale.getDefault()) }
+    val currentDate = remember(dayMidnight) { sdf.format(Date(dayMidnight)) }
 
     val headerBgBrush = remember {
         Brush.verticalGradient(listOf(NavyBlue, Color(0xFF1E3A68)))
@@ -1042,7 +1076,8 @@ fun StudentMembershipTrackerCard(
     settings: LibrarySettings,
     onLinkClick: () -> Unit,
     onUnlinkClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    todayMidnight: Long = ReminderEngine.toMidnight(System.currentTimeMillis())
 ) {
     if (linkedStudent == null) {
         Card(
@@ -1075,9 +1110,11 @@ fun StudentMembershipTrackerCard(
         }
     } else {
         val hall = HallConfig.getHall(linkedStudent.hallId)
-        val daysLeft = ReminderEngine.getDaysRemaining(linkedStudent)
-        val expiryStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
-            .format(Date(ReminderEngine.getExpiryDateMillis(linkedStudent)))
+        val daysLeft = ReminderEngine.getDaysRemaining(linkedStudent, todayMidnight = todayMidnight)
+        val sdf = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+        val expiryStr = remember(linkedStudent.feeLastPaidDate) {
+            sdf.format(Date(ReminderEngine.getExpiryDateMillis(linkedStudent)))
+        }
         val isDueOrExpired = daysLeft <= 0 || linkedStudent.feeStatus == "PENDING"
         val progress = (daysLeft.coerceIn(0, 30) / 30f)
 
@@ -1199,15 +1236,20 @@ fun AdminQuickActionsRow(
     onViewAllStudents: () -> Unit,
     onOpenAlerts: () -> Unit,
     alertCount: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    todayMidnight: Long = ReminderEngine.toMidnight(System.currentTimeMillis())
 ) {
-    val (collected, pendingDue) = remember(allStudents) {
-        val coll = allStudents
-            .filter { it.feeStatus == "PAID" && repository.getDaysRemaining(it) >= 0 }
-            .sumOf { it.feeAmount }
-        val due = allStudents
-            .filter { it.feeStatus == "PENDING" || repository.getDaysRemaining(it) < 0 }
-            .sumOf { it.feeAmount }
+    val (collected, pendingDue) = remember(allStudents, todayMidnight) {
+        var coll = 0
+        var due = 0
+        for (st in allStudents) {
+            val days = ReminderEngine.getDaysRemaining(st, todayMidnight = todayMidnight)
+            if (st.feeStatus == "PAID" && days >= 0) {
+                coll += st.feeAmount
+            } else if (st.feeStatus == "PENDING" || days < 0) {
+                due += st.feeAmount
+            }
+        }
         coll to due
     }
 
@@ -1592,13 +1634,18 @@ fun StatsRow(
     allStudents: List<Student>,
     repository: FirestoreRepository,
     isAdmin: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    todayMidnight: Long = ReminderEngine.toMidnight(System.currentTimeMillis())
 ) {
     val totalSeats = HallConfig.totalSeats
-    val (occupied, available, activeCount) = remember(allStudents) {
-        val occ = allStudents.distinctBy { "${it.hallId}_${it.seatNumber}" }.size
+    val (occupied, available, activeCount) = remember(allStudents, todayMidnight) {
+        val uniqueSeated = allStudents.distinctBy { "${it.hallId}_${it.seatNumber}" }
+        val occ = uniqueSeated.size
         val avail = (totalSeats - occ).coerceAtLeast(0)
-        val act = allStudents.count { repository.getStudentStatus(it) == StudentStatus.ACTIVE }
+        val act = uniqueSeated.count {
+            ReminderEngine.getStudentStatus(it, todayMidnight = todayMidnight) == StudentStatus.ACTIVE &&
+                it.feeStatus == "PAID"
+        }
         Triple(occ, avail, act)
     }
 

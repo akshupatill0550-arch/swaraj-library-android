@@ -231,9 +231,18 @@ class MembershipReminderWorker(
             val linkedHallId = DevicePreferences.getLinkedHallId(context)
             val linkedSeat = DevicePreferences.getLinkedSeatNumber(context)
 
-            return students.firstOrNull { linkedId.isNotBlank() && it.id == linkedId }
-                ?: students.firstOrNull { linkedPhone.isNotBlank() && normalizePhone(it.phone) == linkedPhone }
-                ?: students.firstOrNull { linkedHallId > 0 && linkedSeat > 0 && it.hallId == linkedHallId && it.seatNumber == linkedSeat }
+            if (linkedId.isNotBlank()) {
+                return students.firstOrNull { it.id == linkedId }
+                    ?: students.firstOrNull { linkedPhone.isNotBlank() && normalizePhone(it.phone) == linkedPhone }
+            }
+            if (linkedPhone.isNotBlank()) {
+                return students.firstOrNull { normalizePhone(it.phone) == linkedPhone }
+            }
+            return if (linkedHallId > 0 && linkedSeat > 0) {
+                students.firstOrNull { it.hallId == linkedHallId && it.seatNumber == linkedSeat }
+            } else {
+                null
+            }
         }
 
         fun isNoticeRelevantForStudent(

@@ -38,6 +38,7 @@ import com.example.swarajlibrary.theme.*
 import com.example.swarajlibrary.ui.animations.*
 import com.example.swarajlibrary.ui.common.ContactActions
 import kotlinx.coroutines.launch
+import com.example.swarajlibrary.ui.common.rememberCurrentDayMidnight
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -81,6 +82,7 @@ fun StudentFormScreen(
 
     val hall = HallConfig.getHall(selectedHallId)
     val sdf = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+    val todayMidnight = rememberCurrentDayMidnight()
 
     fun showDatePicker(initialMillis: Long, onDateSelected: (Long) -> Unit) {
         val cal = Calendar.getInstance().apply { timeInMillis = initialMillis }
@@ -127,7 +129,7 @@ fun StudentFormScreen(
         feeAmount = hall.monthlyFee, feeStatus = feeStatus,
         shift = shift, paymentMode = paymentMode, examGoal = examGoal
     ))
-    val daysRemaining = repository.getDaysRemaining(currentStudentPreview)
+    val daysRemaining = ReminderEngine.getDaysRemaining(currentStudentPreview, todayMidnight = todayMidnight)
 
     Scaffold(
         topBar = {
@@ -616,9 +618,8 @@ fun StudentFormScreen(
                             Column {
                                 Text("Fee Paid Date (30-day timer starts here)", fontSize = 11.sp, color = MediumGray)
                                 Text(sdf.format(Date(feeLastPaidMillis)), fontWeight = FontWeight.SemiBold, color = DarkGray, fontSize = 15.sp)
-                                val previewExpiry = ReminderEngine.toMidnight(feeLastPaidMillis) + 30L * 24 * 60 * 60 * 1000
-                                val todayMidnight = ReminderEngine.toMidnight(System.currentTimeMillis())
-                                val previewDays = ((previewExpiry - todayMidnight) / (24L * 60 * 60 * 1000)).toInt()
+                                val previewExpiry = ReminderEngine.addCalendarDaysMidnight(feeLastPaidMillis, 30)
+                                val previewDays = ReminderEngine.daysBetweenMidnights(todayMidnight, previewExpiry)
                                 val previewExpiryStr = sdf.format(Date(previewExpiry))
                                 Text(
                                     when {
@@ -674,28 +675,28 @@ fun StudentFormScreen(
                 enabled = !isSaving,
                 modifier = Modifier.fillMaxWidth().height(52.dp).bouncyPressScale(enabled = !isSaving),
                 onClick = {
+                    if (isSaving) return@Button
                     if (name.isBlank()) { nameError = true; return@Button }
+                    isSaving = true
+                    saveError = ""
                     scope.launch {
-                        isSaving = true
-                        saveError = ""
                         try {
                             val parsedSeat = seatNum.trim().toIntOrNull()
                             if (parsedSeat == null || parsedSeat !in 1..hall.totalSeats) {
                                 saveError = "Enter a valid seat number between 1 and ${hall.totalSeats} for ${hall.name}."
-                                isSaving = false
                                 return@launch
                             }
                             val newSeatNum = parsedSeat
                             val occupant = repository.findStudentAtSeat(selectedHallId, newSeatNum)
                             if (occupant != null && occupant.id != existingStudent?.id) {
                                 saveError = "Seat ${String.format("%02d", newSeatNum)} in ${hall.name} is already occupied by ${occupant.name}!"
-                                isSaving = false
                                 return@launch
                             }
 
                             if (isEdit && existingStudent != null) {
+                                val wasPaidBefore = existingStudent!!.feeStatus == "PAID"
                                 repository.updateStudent(
-                                    existingStudent!!.copy(
+                                    student = existingStudent!!.copy(
                                         name = name.trim(),
                                         phone = phone.trim(),
                                         hallId = selectedHallId,
@@ -708,7 +709,8 @@ fun StudentFormScreen(
                                         admissionDate = admissionDateMillis,
                                         feeLastPaidDate = feeLastPaidMillis,
                                         feeStatus = feeStatus
-                                    )
+                                    ),
+                                    logMarkedPaid = !wasPaidBefore && feeStatus == "PAID"
                                 )
                             } else {
                                 repository.addStudent(
@@ -868,14 +870,7 @@ private fun QuickDateBtn(
 ) {
     OutlinedButton(
         onClick = {
-            val cal = Calendar.getInstance().apply {
-                add(Calendar.DAY_OF_YEAR, dayOffset)
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            onPicked(cal.timeInMillis)
+            onPicked(ReminderEngine.addCalendarDaysMidnight(System.currentTimeMillis(), dayOffset))
         },
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),

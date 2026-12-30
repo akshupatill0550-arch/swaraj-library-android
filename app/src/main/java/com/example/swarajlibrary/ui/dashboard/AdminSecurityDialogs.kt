@@ -407,7 +407,7 @@ fun AdminSecurityCenterDialog(
                 if (auditLogs.isNotEmpty()) {
                     HorizontalDivider(color = LightGray.copy(alpha = 0.6f))
                     Text("Recent Immutable Security Audit", fontWeight = FontWeight.Bold, color = NavyBlue, fontSize = 12.sp)
-                    val sdf = remember { SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()) }
+                    val sdf = remember { SimpleDateFormat("dd MMM yy, HH:mm", Locale.getDefault()) }
                     auditLogs.take(5).forEach { log ->
                         Text(
                             "• ${sdf.format(Date(log.createdAt))} — ${log.summary}" +

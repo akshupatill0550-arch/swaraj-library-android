@@ -43,6 +43,7 @@ import com.example.swarajlibrary.theme.*
 import com.example.swarajlibrary.ui.animations.*
 import com.example.swarajlibrary.ui.common.ContactActions
 import kotlinx.coroutines.launch
+import com.example.swarajlibrary.ui.common.rememberCurrentDayMidnight
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -71,7 +72,10 @@ fun NotificationCenterScreen(
     var showBroadcastDialog by remember { mutableStateOf(false) }
     var showClearAlertsDialog by remember { mutableStateOf(false) }
     var showClearNoticesDialog by remember { mutableStateOf(false) }
+    var isSendingBulk by remember { mutableStateOf(false) }
+    var isDeletingBulk by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Reminders, 1 = Library Notices
+    val currentDayMidnight = rememberCurrentDayMidnight()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -89,11 +93,11 @@ fun NotificationCenterScreen(
         if (isAdmin) null else MembershipReminderWorker.resolveLinkedStudent(context, allStudents)
     }
 
-    val rawAlerts = remember(allStudents, settings, linkedStudent, isAdmin) {
+    val rawAlerts = remember(allStudents, settings, linkedStudent, isAdmin, currentDayMidnight) {
         if (isAdmin) {
-            ReminderEngine.generateAlerts(allStudents, settings.reminderDaysBefore)
+            ReminderEngine.generateAlerts(allStudents, settings.reminderDaysBefore, todayMidnight = currentDayMidnight)
         } else if (linkedStudent != null) {
-            ReminderEngine.generateAlerts(listOf(linkedStudent), settings.reminderDaysBefore)
+            ReminderEngine.generateAlerts(listOf(linkedStudent), settings.reminderDaysBefore, todayMidnight = currentDayMidnight)
         } else {
             emptyList()
         }
@@ -264,42 +268,43 @@ fun NotificationCenterScreen(
                         ) {
                             if (isAdmin && alerts.isNotEmpty()) {
                                 OutlinedButton(
+                                    enabled = !isSendingBulk,
                                     onClick = {
+                                        if (isSendingBulk) return@OutlinedButton
+                                        isSendingBulk = true
                                         scope.launch {
-                                            var sent = 0
-                                            var failed = 0
-                                            alerts.forEach { alert ->
-                                                try {
-                                                    repository.sendNotification(
-                                                        LibraryNotification(
-                                                            title = "Fee & Membership Reminder",
-                                                            message = alert.studentMessage,
-                                                            type = when (alert.alertCategory) {
-                                                                "EXPIRED" -> LibraryNotification.TYPE_EXPIRED
-                                                                "EXPIRING_TODAY" -> LibraryNotification.TYPE_EXPIRING_TODAY
-                                                                "EXPIRING_SOON" -> LibraryNotification.TYPE_EXPIRING_SOON
-                                                                else -> LibraryNotification.TYPE_FEE_DUE
-                                                            },
-                                                            targetRole = LibraryNotification.ROLE_STUDENT,
-                                                            targetStudentId = alert.student.id,
-                                                            targetStudentName = alert.student.name,
-                                                            targetPhone = alert.student.phone,
-                                                            hallId = alert.student.hallId,
-                                                            seatNumber = alert.student.seatNumber,
-                                                            feeAmount = alert.student.feeAmount
-                                                        )
+                                            try {
+                                                val now = System.currentTimeMillis()
+                                                val batchItems = alerts.mapIndexed { idx, alert ->
+                                                    LibraryNotification(
+                                                        title = "Fee & Membership Reminder",
+                                                        message = alert.studentMessage,
+                                                        type = when (alert.alertCategory) {
+                                                            "EXPIRED" -> LibraryNotification.TYPE_EXPIRED
+                                                            "EXPIRING_TODAY" -> LibraryNotification.TYPE_EXPIRING_TODAY
+                                                            "EXPIRING_SOON" -> LibraryNotification.TYPE_EXPIRING_SOON
+                                                            else -> LibraryNotification.TYPE_FEE_DUE
+                                                        },
+                                                        targetRole = LibraryNotification.ROLE_STUDENT,
+                                                        targetStudentId = alert.student.id,
+                                                        targetStudentName = alert.student.name,
+                                                        targetPhone = alert.student.phone,
+                                                        hallId = alert.student.hallId,
+                                                        seatNumber = alert.student.seatNumber,
+                                                        feeAmount = alert.student.feeAmount,
+                                                        createdAt = now + idx
                                                     )
-                                                    sent++
-                                                } catch (e: Exception) {
-                                                    failed++
                                                 }
+                                                repository.sendNotificationsBatch(batchItems)
+                                                    .onSuccess { count ->
+                                                        Toast.makeText(context, "Sent app reminder to $count due student(s)!", Toast.LENGTH_LONG).show()
+                                                    }
+                                                    .onFailure { err ->
+                                                        Toast.makeText(context, "Bulk send failed: ${err.localizedMessage ?: "Check Firebase auth"}", Toast.LENGTH_LONG).show()
+                                                    }
+                                            } finally {
+                                                isSendingBulk = false
                                             }
-                                            val msg = when {
-                                                failed > 0 && sent == 0 -> "Failed to send (check Firebase rules/auth)."
-                                                failed > 0 -> "Sent $sent reminder(s), $failed failed."
-                                                else -> "Sent app reminder to $sent due student(s)!"
-                                            }
-                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
@@ -308,7 +313,12 @@ fun NotificationCenterScreen(
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.Send, null, modifier = Modifier.size(14.dp), tint = NavyBlue)
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Notify All (${alerts.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = NavyBlue)
+                                    Text(
+                                        if (isSendingBulk) "Sending..." else "Notify All (${alerts.size})",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NavyBlue
+                                    )
                                 }
                             }
                             if (alerts.isNotEmpty()) {
@@ -661,27 +671,43 @@ fun NotificationCenterScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = !isDeletingBulk,
                     onClick = {
+                        if (isDeletingBulk) return@Button
                         val ids = visibleNotifs.map { it.id }
-                        showClearNoticesDialog = false
                         if (isAdmin) {
+                            isDeletingBulk = true
                             scope.launch {
-                                repository.deleteNotifications(ids)
-                                    .onSuccess { deleted ->
-                                        Toast.makeText(context, "Deleted $deleted notice(s)", Toast.LENGTH_SHORT).show()
-                                    }
-                                    .onFailure { err ->
-                                        Toast.makeText(context, "Delete failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
-                                    }
+                                try {
+                                    repository.deleteNotifications(ids)
+                                        .onSuccess { deleted ->
+                                            showClearNoticesDialog = false
+                                            Toast.makeText(context, "Deleted $deleted notice(s)", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .onFailure { err ->
+                                            Toast.makeText(context, "Delete failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                                        }
+                                } finally {
+                                    isDeletingBulk = false
+                                }
                             }
                         } else {
+                            showClearNoticesDialog = false
                             DevicePreferences.dismissNotices(context, ids)
                             Toast.makeText(context, "Cleared ${ids.size} notice(s)", Toast.LENGTH_SHORT).show()
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StatusRed)
                 ) {
-                    Text(if (isAdmin) "Delete All" else "Clear All", color = White, fontWeight = FontWeight.Bold)
+                    Text(
+                        when {
+                            isDeletingBulk -> "Deleting..."
+                            isAdmin -> "Delete All"
+                            else -> "Clear All"
+                        },
+                        color = White,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
@@ -906,7 +932,7 @@ private fun FirestoreNoticeCard(
     isUnread: Boolean,
     onDelete: () -> Unit
 ) {
-    val sdf = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
+    val sdf = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
     val timeStr = sdf.format(Date(notif.createdAt))
     val targetLabel = when (notif.targetRole) {
         LibraryNotification.ROLE_ALL -> "All Students"

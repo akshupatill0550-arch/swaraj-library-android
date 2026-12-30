@@ -364,4 +364,134 @@ class SwarajLibraryFullFeatureTest {
         )
         assertNull(com.example.swarajlibrary.update.AppUpdateManager.parseManifestJson(badHashJson))
     }
+
+    // ─────────────────────────────────────────────
+    // 9. 330-STUDENT SCALE, BILLING & REMINDER TEST
+    // ─────────────────────────────────────────────
+    @Test
+    fun testScale330StudentsAcrossFiveHallsAndReminderPerformance() {
+        val hallTargets = mapOf(1 to 70, 2 to 68, 3 to 78, 4 to 64, 5 to 50)
+        assertEquals(330, hallTargets.values.sum())
+
+        val now = System.currentTimeMillis()
+        val todayMid = ReminderEngine.toMidnight(now)
+        val dayMs = TimeUnit.DAYS.toMillis(1)
+
+        val students = mutableListOf<Student>()
+        var globalIdx = 0
+        for ((hallId, count) in hallTargets) {
+            val hall = HallConfig.getHall(hallId)
+            for (seat in 1..count) {
+                globalIdx++
+                val (paidDaysAgo, feeStatus) = when {
+                    globalIdx <= 200 -> 5 to "PAID"       // Active (25 days remaining)
+                    globalIdx <= 250 -> 27 to "PAID"      // Expiring Soon (3 days remaining)
+                    globalIdx <= 270 -> 30 to "PAID"      // Expiring Today (0 days remaining)
+                    globalIdx <= 310 -> 35 to "PAID"      // Expired (-5 days overdue)
+                    else -> 2 to "PENDING"                // Fee Pending (active dates, payment pending)
+                }
+                val phoneSuffix = String.format("%04d", globalIdx)
+                students += Student(
+                    id = "stu_$globalIdx",
+                    name = "Student $globalIdx",
+                    phone = "+91 98765-$phoneSuffix",
+                    hallId = hallId,
+                    seatNumber = seat,
+                    admissionDate = todayMid - paidDaysAgo * dayMs,
+                    feeLastPaidDate = todayMid - paidDaysAgo * dayMs,
+                    feeAmount = hall.monthlyFee,
+                    feeStatus = feeStatus,
+                    paymentMode = if (globalIdx % 2 == 0) "UPI" else "Cash"
+                )
+            }
+        }
+
+        assertEquals(330, students.size)
+        assertEquals(358 - 330, HallConfig.totalSeats - students.distinctBy { "${it.hallId}_${it.seatNumber}" }.size)
+
+        // Expected monthly billing: Hall 4 (64 * 700) + remaining 4 halls (266 * 800) = 44,800 + 212,800 = 257,600
+        assertEquals(257_600, students.sumOf { it.feeAmount })
+
+        // Paid & active count (200 active + 50 expiring soon + 20 today = 270)
+        val collectedActive = students.filter {
+            it.feeStatus == "PAID" && ReminderEngine.getDaysRemaining(it, todayMidnight = todayMid) >= 0
+        }.sumOf { it.feeAmount }
+        val dueCount = students.count {
+            it.feeStatus == "PENDING" || ReminderEngine.getDaysRemaining(it, todayMidnight = todayMid) < 0
+        }
+        assertEquals(60, dueCount) // 40 expired + 20 pending
+        assertTrue(collectedActive > 200_000)
+
+        // Alert generation at 330 scale with reminderDaysBefore = 5 must include all 130 non-active students
+        val startNs = System.nanoTime()
+        val alerts = ReminderEngine.generateAlerts(students, reminderDaysBefore = 5, nowMillis = now)
+        val sortedByExpiry = students
+            .map { it to ReminderEngine.getDaysRemaining(it, todayMidnight = todayMid) }
+            .sortedWith(compareBy<Pair<Student, Int>> { it.second }.thenBy { it.first.hallId }.thenBy { it.first.seatNumber })
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+        assertEquals(130, alerts.size) // 40 expired + 20 pending + 20 today + 50 soon
+        assertEquals(AlertSeverity.CRITICAL, alerts.first().severity)
+        assertEquals(330, sortedByExpiry.size)
+        assertTrue("330-student alert + sort took ${elapsedMs}ms (>500ms)", elapsedMs < 500L)
+
+        // Hall status alignment check for custom 5-day reminder window
+        val soonStudent = students[210] // paid 27 days ago -> 3 days left
+        assertEquals(
+            StudentStatus.EXPIRING_SOON,
+            ReminderEngine.getStudentStatus(soonStudent, reminderDaysBefore = 5, todayMidnight = todayMid)
+        )
+    }
+
+    @Test
+    fun testNewYearTransitionDec31ToJan1AndDstSafety() {
+        fun midnightOf(year: Int, monthZeroBased: Int, day: Int): Long =
+            Calendar.getInstance().apply {
+                set(year, monthZeroBased, day, 0, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+
+        val dec01_2026 = midnightOf(2026, Calendar.DECEMBER, 1)
+        val dec02_2026 = midnightOf(2026, Calendar.DECEMBER, 2)
+        val dec30_2026 = midnightOf(2026, Calendar.DECEMBER, 30)
+        val dec31_2026 = midnightOf(2026, Calendar.DECEMBER, 31)
+        val jan01_2027 = midnightOf(2027, Calendar.JANUARY, 1)
+        val jan29_2027 = midnightOf(2027, Calendar.JANUARY, 29)
+
+        // Paid Dec 01 2026 -> expires Dec 31 2026 (0 days on Dec 31, -1 EXPIRED on Jan 01 2027)
+        val yearEndStudent = Student(id = "ny1", name = "Aarav", hallId = 1, seatNumber = 1, feeLastPaidDate = dec01_2026)
+        assertEquals(dec31_2026, ReminderEngine.getExpiryDateMillis(yearEndStudent))
+        assertEquals(0, ReminderEngine.getDaysRemaining(yearEndStudent, todayMidnight = dec31_2026))
+        assertEquals(StudentStatus.EXPIRING_TODAY, ReminderEngine.getStudentStatus(yearEndStudent, todayMidnight = dec31_2026))
+        assertEquals(-1, ReminderEngine.getDaysRemaining(yearEndStudent, todayMidnight = jan01_2027))
+        assertEquals(StudentStatus.EXPIRED, ReminderEngine.getStudentStatus(yearEndStudent, todayMidnight = jan01_2027))
+
+        // Paid Dec 02 2026 -> expires Jan 01 2027 (crosses year 2026 -> 2027 cleanly)
+        val newYearExpiryStudent = Student(id = "ny2", name = "Diya", hallId = 2, seatNumber = 2, feeLastPaidDate = dec02_2026)
+        assertEquals(jan01_2027, ReminderEngine.getExpiryDateMillis(newYearExpiryStudent))
+        assertEquals(2, ReminderEngine.getDaysRemaining(newYearExpiryStudent, todayMidnight = dec30_2026))
+        assertEquals(StudentStatus.EXPIRING_SOON, ReminderEngine.getStudentStatus(newYearExpiryStudent, reminderDaysBefore = 3, todayMidnight = dec30_2026))
+        assertEquals(1, ReminderEngine.getDaysRemaining(newYearExpiryStudent, todayMidnight = dec31_2026))
+        assertEquals(0, ReminderEngine.getDaysRemaining(newYearExpiryStudent, todayMidnight = jan01_2027))
+
+        // Paid Dec 30 2026 -> expires Jan 29 2027 (30 calendar days across New Year)
+        val dec30Student = Student(id = "ny3", name = "Kabir", hallId = 5, seatNumber = 5, feeLastPaidDate = dec30_2026)
+        assertEquals(jan29_2027, ReminderEngine.getExpiryDateMillis(dec30Student))
+        assertEquals(30, ReminderEngine.getDaysRemaining(dec30Student, todayMidnight = dec30_2026))
+        assertEquals(28, ReminderEngine.getDaysRemaining(dec30Student, todayMidnight = jan01_2027))
+
+        val jan01Alerts = ReminderEngine.generateAlerts(
+            students = listOf(yearEndStudent, newYearExpiryStudent, dec30Student),
+            reminderDaysBefore = 3,
+            nowMillis = jan01_2027,
+            todayMidnight = jan01_2027
+        )
+        assertEquals(2, jan01Alerts.size)
+        assertTrue(jan01Alerts.any { it.id == "alert_ny1_EXPIRED" && it.adminMessage.contains("2026") })
+        assertTrue(jan01Alerts.any { it.id == "alert_ny2_TODAY" })
+
+        // Verify DST 23h / 25h calendar-day rounding never truncates -23h to 0 or +29d23h to 29
+        assertEquals(-1, ReminderEngine.daysBetweenMidnights(0L, -82_800_000L))
+        assertEquals(30, ReminderEngine.daysBetweenMidnights(0L, 30L * 86_400_000L - 3_600_000L))
+    }
 }

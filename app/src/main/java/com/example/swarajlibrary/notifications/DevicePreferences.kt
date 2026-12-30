@@ -88,12 +88,21 @@ object DevicePreferences {
     fun getLinkedSeatNumber(context: Context): Int =
         prefs(context).getInt(KEY_LINKED_SEAT_NUMBER, 0)
 
+    private const val MAX_STORED_IDS = 1200
+
     private fun getStringSet(context: Context, key: String): Set<String> =
         HashSet(prefs(context).getStringSet(key, emptySet()) ?: emptySet())
 
     private fun addToStringSet(context: Context, key: String, ids: Collection<String>) {
         if (ids.isEmpty()) return
-        val updated = getStringSet(context, key).toMutableSet()
+        val existing = getStringSet(context, key)
+        val updated = LinkedHashSet<String>(minOf(existing.size + ids.size, MAX_STORED_IDS))
+        val keepOldCount = (MAX_STORED_IDS - ids.size).coerceAtLeast(0)
+        if (existing.size > keepOldCount) {
+            updated.addAll(existing.drop(existing.size - keepOldCount))
+        } else {
+            updated.addAll(existing)
+        }
         updated.addAll(ids)
         prefs(context).edit().putStringSet(key, updated).apply()
         _changes.value++

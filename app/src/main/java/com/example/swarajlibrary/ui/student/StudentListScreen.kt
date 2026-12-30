@@ -30,6 +30,7 @@ import com.example.swarajlibrary.data.*
 import com.example.swarajlibrary.theme.*
 import com.example.swarajlibrary.ui.animations.*
 import com.example.swarajlibrary.ui.common.ContactActions
+import com.example.swarajlibrary.ui.common.rememberCurrentDayMidnight
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -47,19 +48,32 @@ fun StudentListScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedHallFilter by remember { mutableIntStateOf(0) } // 0 = All
     var selectedStatusFilter by remember { mutableStateOf("All") }
+    val todayMidnight = rememberCurrentDayMidnight()
 
-    val filtered = remember(allStudents, searchQuery, selectedHallFilter, selectedStatusFilter) {
+    val filteredEntries = remember(allStudents, searchQuery, selectedHallFilter, selectedStatusFilter, settings.reminderDaysBefore, todayMidnight) {
         val q = searchQuery.trim()
-        allStudents.filter { student ->
+        val qDigits = q.filter { it.isDigit() }
+
+        allStudents.mapNotNull { student ->
+            val hall = HallConfig.getHall(student.hallId)
             val seatFormatted = String.format("%02d", student.seatNumber)
             val matchesSearch = q.isBlank() ||
                     student.name.contains(q, ignoreCase = true) ||
                     student.phone.contains(q) ||
+                    (qDigits.length >= 3 && student.phone.filter { it.isDigit() }.contains(qDigits)) ||
                     student.seatNumber.toString() == q ||
                     seatFormatted.contains(q) ||
+                    hall.name.contains(q, ignoreCase = true) ||
                     student.examGoal.contains(q, ignoreCase = true)
-            val matchesHall = selectedHallFilter == 0 || student.hallId == selectedHallFilter
-            val status = repository.getStudentStatus(student)
+            if (!matchesSearch) return@mapNotNull null
+            if (selectedHallFilter != 0 && student.hallId != selectedHallFilter) return@mapNotNull null
+
+            val days = ReminderEngine.getDaysRemaining(student, todayMidnight = todayMidnight)
+            val status = ReminderEngine.getStudentStatus(
+                student = student,
+                reminderDaysBefore = settings.reminderDaysBefore,
+                todayMidnight = todayMidnight
+            )
             val matchesStatus = when (selectedStatusFilter) {
                 "Active" -> status == StudentStatus.ACTIVE && student.feeStatus == "PAID"
                 "Expiring Soon" -> status == StudentStatus.EXPIRING_SOON
@@ -68,8 +82,8 @@ fun StudentListScreen(
                 "Fee Pending" -> student.feeStatus == "PENDING"
                 else -> true
             }
-            matchesSearch && matchesHall && matchesStatus
-        }.sortedWith(compareBy<Student> { repository.getDaysRemaining(it) }.thenBy { it.hallId }.thenBy { it.seatNumber })
+            if (!matchesStatus) null else Triple(student, days, status)
+        }.sortedWith(compareBy<Triple<Student, Int, StudentStatus>> { it.second }.thenBy { it.first.hallId }.thenBy { it.first.seatNumber })
     }
 
     Scaffold(
@@ -186,7 +200,7 @@ fun StudentListScreen(
             Spacer(Modifier.height(10.dp))
 
             Text(
-                "Showing ${filtered.size} student(s)",
+                "Showing ${filteredEntries.size} student(s)",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -195,7 +209,7 @@ fun StudentListScreen(
 
             Spacer(Modifier.height(6.dp))
 
-            if (filtered.isEmpty()) {
+            if (filteredEntries.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -211,18 +225,17 @@ fun StudentListScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    itemsIndexed(filtered, key = { _, it -> it.id }) { _, student ->
+                    itemsIndexed(filteredEntries, key = { _, entry -> entry.first.id }) { _, (student, days, status) ->
                         ModernStudentListItem(
                             student = student,
-                            repository = repository,
+                            daysRemaining = days,
+                            status = status,
                             settings = settings,
-                            modifier = Modifier.animateItem(),
                             onClick = { onEditStudent(student) },
                             onSendAppAlert = {
                                 scope.launch {
                                     try {
                                         val hall = HallConfig.getHall(student.hallId)
-                                        val days = repository.getDaysRemaining(student)
                                         val msg = when {
                                             days < 0 -> "Your monthly membership for ${hall.name}, Seat ${String.format("%02d", student.seatNumber)} expired ${Math.abs(days)} day(s) ago. Fee ₹${student.feeAmount} is due."
                                             days == 0 -> "Reminder: Your monthly membership for ${hall.name}, Seat ${String.format("%02d", student.seatNumber)} ends TODAY. Fee ₹${student.feeAmount}."
@@ -260,16 +273,16 @@ fun StudentListScreen(
 @Composable
 fun ModernStudentListItem(
     student: Student,
-    repository: FirestoreRepository,
+    daysRemaining: Int,
+    status: StudentStatus,
     settings: LibrarySettings,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onSendAppAlert: () -> Unit
 ) {
     val context = LocalContext.current
-    val hall = HallConfig.getHall(student.hallId)
-    val days = repository.getDaysRemaining(student)
-    val status = repository.getStudentStatus(student)
+    val hall = remember(student.hallId) { HallConfig.getHall(student.hallId) }
+    val days = daysRemaining
 
     val statusColor = when (status) {
         StudentStatus.ACTIVE -> StatusGreen

@@ -4,9 +4,11 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 object ReminderEngine {
+
+    private const val DAY_MS = 86_400_000L
 
     fun toMidnight(millis: Long): Long {
         return Calendar.getInstance().apply {
@@ -18,21 +20,54 @@ object ReminderEngine {
         }.timeInMillis
     }
 
-    fun getExpiryDateMillis(student: Student): Long =
-        toMidnight(student.feeLastPaidDate) + TimeUnit.DAYS.toMillis(30)
-
-    fun getDaysRemaining(student: Student, nowMillis: Long = System.currentTimeMillis()): Int {
-        val todayMidnight = toMidnight(nowMillis)
-        val expiryMidnight = getExpiryDateMillis(student)
-        return ((expiryMidnight - todayMidnight) / TimeUnit.DAYS.toMillis(1)).toInt()
+    /**
+     * Adds [days] calendar days and normalizes to local midnight (safe across year-end Dec -> Jan and DST).
+     */
+    fun addCalendarDaysMidnight(millis: Long, days: Int): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = millis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_YEAR, days)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
     }
 
-    fun getStudentStatus(student: Student, nowMillis: Long = System.currentTimeMillis()): StudentStatus {
-        val days = getDaysRemaining(student, nowMillis)
+    /**
+     * Computes exact whole calendar days between two local midnights (immune to 23h/25h DST transitions).
+     */
+    fun daysBetweenMidnights(startMidnight: Long, targetMidnight: Long): Int =
+        ((targetMidnight - startMidnight).toDouble() / DAY_MS).roundToInt()
+
+    fun getExpiryDateMillis(student: Student): Long =
+        addCalendarDaysMidnight(student.feeLastPaidDate, 30)
+
+    fun getDaysRemaining(
+        student: Student,
+        nowMillis: Long = System.currentTimeMillis(),
+        todayMidnight: Long = toMidnight(nowMillis)
+    ): Int {
+        val expiryMidnight = getExpiryDateMillis(student)
+        return daysBetweenMidnights(todayMidnight, expiryMidnight)
+    }
+
+    fun getStudentStatus(
+        student: Student,
+        nowMillis: Long = System.currentTimeMillis(),
+        reminderDaysBefore: Int = 2,
+        todayMidnight: Long = toMidnight(nowMillis)
+    ): StudentStatus {
+        val safeWindow = reminderDaysBefore.coerceIn(1, 10)
+        val days = getDaysRemaining(student, nowMillis, todayMidnight)
         return when {
             days < 0 -> StudentStatus.EXPIRED
             days == 0 -> StudentStatus.EXPIRING_TODAY
-            days <= 2 -> StudentStatus.EXPIRING_SOON
+            days <= safeWindow -> StudentStatus.EXPIRING_SOON
             else -> StudentStatus.ACTIVE
         }
     }
@@ -40,7 +75,8 @@ object ReminderEngine {
     fun generateAlerts(
         students: List<Student>,
         reminderDaysBefore: Int = 3,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        todayMidnight: Long = toMidnight(nowMillis)
     ): List<MembershipAlert> {
         val sdf = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
         val safeWindow = reminderDaysBefore.coerceIn(1, 10)
@@ -48,8 +84,8 @@ object ReminderEngine {
 
         for (student in students) {
             val hall = HallConfig.getHall(student.hallId)
-            val days = getDaysRemaining(student, nowMillis)
             val expiryMillis = getExpiryDateMillis(student)
+            val days = daysBetweenMidnights(todayMidnight, expiryMillis)
             val expiryStr = sdf.format(Date(expiryMillis))
             val seatLabel = "Seat ${String.format("%02d", student.seatNumber)}"
             val isPending = student.feeStatus.equals("PENDING", ignoreCase = true)

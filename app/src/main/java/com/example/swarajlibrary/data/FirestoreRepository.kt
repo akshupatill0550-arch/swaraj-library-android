@@ -8,13 +8,22 @@ import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.firestore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.tasks.await
+import java.util.concurrent.ConcurrentHashMap
 
 class FirestoreRepository {
 
@@ -24,6 +33,8 @@ class FirestoreRepository {
     private val paymentsCol = db.collection("payments")
     private val securityAuditCol = db.collection("security_audit")
     private val librarySettingsDoc = db.collection("settings").document("library")
+
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _syncState = MutableStateFlow(SyncState())
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
@@ -71,7 +82,8 @@ class FirestoreRepository {
 
     // ── Students CRUD & Live Sync ─────────────────
 
-    fun getAllStudents(): Flow<List<Student>> = callbackFlow {
+    private val allStudentsShared: SharedFlow<List<Student>> = callbackFlow {
+        var hasEmitted = false
         val listener = studentsCol.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (error != null) {
                 _syncState.value = SyncState(
@@ -80,7 +92,9 @@ class FirestoreRepository {
                     lastSyncedAt = _syncState.value.lastSyncedAt,
                     errorMessage = error.localizedMessage ?: "Firestore sync error"
                 )
-                trySend(emptyList())
+                if (!hasEmitted) {
+                    trySend(emptyList())
+                }
                 return@addSnapshotListener
             }
             if (snapshot != null) {
@@ -90,36 +104,31 @@ class FirestoreRepository {
                     lastSyncedAt = System.currentTimeMillis(),
                     errorMessage = null
                 )
-            }
-            val list = snapshot?.documents?.mapNotNull { docToStudent(it) } ?: emptyList()
-            trySend(list)
-        }
-        awaitClose { listener.remove() }
-    }
-
-    fun getStudentsByHall(hallId: Int): Flow<List<Student>> = callbackFlow {
-        val listener = studentsCol.whereEqualTo("hallId", hallId)
-            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-                if (error != null) {
-                    _syncState.value = _syncState.value.copy(
-                        isLiveFromServer = false,
-                        errorMessage = error.localizedMessage
-                    )
-                    trySend(emptyList())
-                    return@addSnapshotListener
-                }
-                if (snapshot != null) {
-                    _syncState.value = SyncState(
-                        isLiveFromServer = !snapshot.metadata.isFromCache,
-                        hasPendingWrites = snapshot.metadata.hasPendingWrites(),
-                        lastSyncedAt = System.currentTimeMillis(),
-                        errorMessage = null
-                    )
-                }
-                val list = snapshot?.documents?.mapNotNull { docToStudent(it) } ?: emptyList()
+                hasEmitted = true
+                val list = snapshot.documents.mapNotNull { docToStudent(it) }
                 trySend(list)
             }
+        }
         awaitClose { listener.remove() }
+    }.shareIn(
+        scope = repoScope,
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 10_000, replayExpirationMillis = 0),
+        replay = 1
+    )
+
+    private val hallStudentFlows = ConcurrentHashMap<Int, SharedFlow<List<Student>>>()
+
+    fun getAllStudents(): Flow<List<Student>> = allStudentsShared
+
+    fun getStudentsByHall(hallId: Int): Flow<List<Student>> = hallStudentFlows.getOrPut(hallId) {
+        allStudentsShared
+            .map { students -> students.filter { it.hallId == hallId } }
+            .distinctUntilChanged()
+            .shareIn(
+                scope = repoScope,
+                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 10_000, replayExpirationMillis = 0),
+                replay = 1
+            )
     }
 
     suspend fun getAllStudentsOnce(): List<Student> {
@@ -198,8 +207,25 @@ class FirestoreRepository {
         return ref.id
     }
 
-    suspend fun updateStudent(student: Student) {
+    suspend fun updateStudent(student: Student, logMarkedPaid: Boolean = false) {
         studentsCol.document(student.id).set(studentToMap(student)).await()
+        if (logMarkedPaid && student.feeStatus == "PAID") {
+            logPaymentRecordSafe(
+                PaymentRecord(
+                    studentId = student.id,
+                    studentName = student.name,
+                    phone = student.phone,
+                    hallId = student.hallId,
+                    seatNumber = student.seatNumber,
+                    amount = student.feeAmount,
+                    paymentMode = student.paymentMode,
+                    paidDate = student.feeLastPaidDate,
+                    validUntilDate = ReminderEngine.getExpiryDateMillis(student),
+                    type = "MARKED_PAID",
+                    notes = "Fee Marked Paid"
+                )
+            )
+        }
     }
 
     suspend fun renewStudentMembership(
@@ -313,26 +339,36 @@ class FirestoreRepository {
         }
     }
 
-    fun getNotificationsFlow(): Flow<List<LibraryNotification>> = callbackFlow {
+    private val notificationsShared: SharedFlow<List<LibraryNotification>> = callbackFlow {
+        var hasEmitted = false
         val listener = notificationsCol
             .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(60)
+            .limit(500)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    trySend(emptyList())
+                    if (!hasEmitted) trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val list = snapshot?.documents?.mapNotNull { docToNotification(it) } ?: emptyList()
-                trySend(list)
+                if (snapshot != null) {
+                    hasEmitted = true
+                    val list = snapshot.documents.mapNotNull { docToNotification(it) }
+                    trySend(list)
+                }
             }
         awaitClose { listener.remove() }
-    }
+    }.shareIn(
+        scope = repoScope,
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 10_000, replayExpirationMillis = 0),
+        replay = 1
+    )
+
+    fun getNotificationsFlow(): Flow<List<LibraryNotification>> = notificationsShared
 
     suspend fun getNotificationsOnce(): List<LibraryNotification> {
         return try {
             notificationsCol
                 .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(50)
+                .limit(500)
                 .get()
                 .await()
                 .documents
@@ -343,22 +379,43 @@ class FirestoreRepository {
     }
 
     suspend fun sendNotification(notification: LibraryNotification): String {
-        val data = mapOf(
-            "title" to notification.title,
-            "message" to notification.message,
-            "type" to notification.type,
-            "targetRole" to notification.targetRole,
-            "targetStudentId" to notification.targetStudentId,
-            "targetStudentName" to notification.targetStudentName,
-            "targetPhone" to notification.targetPhone,
-            "hallId" to notification.hallId,
-            "seatNumber" to notification.seatNumber,
-            "feeAmount" to notification.feeAmount,
-            "createdAt" to notification.createdAt
-        )
-        val ref = notificationsCol.add(data).await()
+        val ref = notificationsCol.add(notificationToMap(notification)).await()
         return ref.id
     }
+
+    /**
+     * Sends multiple notifications atomically in Firestore WriteBatch chunks so bulk alerts across
+     * hundreds of students finish in one fast round-trip instead of sequential writes.
+     */
+    suspend fun sendNotificationsBatch(notifications: List<LibraryNotification>): Result<Int> {
+        if (notifications.isEmpty()) return Result.success(0)
+        return try {
+            notifications.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { notif ->
+                    batch.set(notificationsCol.document(), notificationToMap(notif))
+                }
+                batch.commit().await()
+            }
+            Result.success(notifications.size)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun notificationToMap(notification: LibraryNotification): Map<String, Any> = mapOf(
+        "title" to notification.title,
+        "message" to notification.message,
+        "type" to notification.type,
+        "targetRole" to notification.targetRole,
+        "targetStudentId" to notification.targetStudentId,
+        "targetStudentName" to notification.targetStudentName,
+        "targetPhone" to notification.targetPhone,
+        "hallId" to notification.hallId,
+        "seatNumber" to notification.seatNumber,
+        "feeAmount" to notification.feeAmount,
+        "createdAt" to notification.createdAt
+    )
 
     /**
      * Deletes a single notice document from Firestore and returns a [Result] so callers can report failures.
@@ -435,29 +492,43 @@ class FirestoreRepository {
         }
     }
 
-    fun getPaymentRecordsFlow(): Flow<List<PaymentRecord>> = callbackFlow {
+    private val paymentRecordsShared: SharedFlow<List<PaymentRecord>> = callbackFlow {
+        var hasEmitted = false
         val listener = paymentsCol
             .orderBy("paidDate", Query.Direction.DESCENDING)
-            .limit(100)
+            .limit(1000)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    trySend(emptyList())
+                    if (!hasEmitted) trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val list = snapshot?.documents?.mapNotNull { docToPaymentRecord(it) } ?: emptyList()
-                trySend(list)
+                if (snapshot != null) {
+                    hasEmitted = true
+                    val list = snapshot.documents.mapNotNull { docToPaymentRecord(it) }
+                    trySend(list)
+                }
             }
         awaitClose { listener.remove() }
-    }
+    }.shareIn(
+        scope = repoScope,
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 3_000, replayExpirationMillis = 0),
+        replay = 1
+    )
+
+    fun getPaymentRecordsFlow(): Flow<List<PaymentRecord>> = paymentRecordsShared
 
     // ── Library Settings ──────────────────────────
 
-    fun getLibrarySettingsFlow(): Flow<LibrarySettings> = callbackFlow {
+    private val librarySettingsShared: SharedFlow<LibrarySettings> = callbackFlow {
+        var hasEmitted = false
         val listener = librarySettingsDoc.addSnapshotListener { snapshot, error ->
             if (error != null || snapshot == null || !snapshot.exists()) {
-                trySend(LibrarySettings())
+                if (!hasEmitted || snapshot?.exists() == false) {
+                    trySend(LibrarySettings())
+                }
                 return@addSnapshotListener
             }
+            hasEmitted = true
             val rawUpi = snapshot.getString("upiId") ?: ""
             val safeUpi = if (SecurityGuard.isValidUpiId(rawUpi)) SecurityGuard.normalizeUpiId(rawUpi) else ""
             trySend(
@@ -471,7 +542,13 @@ class FirestoreRepository {
             )
         }
         awaitClose { listener.remove() }
-    }
+    }.shareIn(
+        scope = repoScope,
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 10_000, replayExpirationMillis = 0),
+        replay = 1
+    )
+
+    fun getLibrarySettingsFlow(): Flow<LibrarySettings> = librarySettingsShared
 
     suspend fun getLibrarySettingsOnce(): LibrarySettings {
         return try {
@@ -599,34 +676,44 @@ class FirestoreRepository {
         }
     }
 
-    fun getSecurityAuditLogsFlow(): Flow<List<SecurityAuditLog>> = callbackFlow {
+    private val securityAuditLogsShared: SharedFlow<List<SecurityAuditLog>> = callbackFlow {
+        var hasEmitted = false
         val listener = securityAuditCol
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(20)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    trySend(emptyList())
+                    if (!hasEmitted) trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val list = snapshot?.documents?.mapNotNull { doc ->
-                    try {
-                        SecurityAuditLog(
-                            id = doc.id,
-                            eventType = doc.getString("eventType") ?: "",
-                            summary = doc.getString("summary") ?: "",
-                            previousUpiMasked = doc.getString("previousUpiMasked") ?: "",
-                            newUpiMasked = doc.getString("newUpiMasked") ?: "",
-                            actorEmail = doc.getString("actorEmail") ?: "",
-                            createdAt = doc.getLong("createdAt") ?: 0L
-                        )
-                    } catch (_: Exception) {
-                        null
+                if (snapshot != null) {
+                    hasEmitted = true
+                    val list = snapshot.documents.mapNotNull { doc ->
+                        try {
+                            SecurityAuditLog(
+                                id = doc.id,
+                                eventType = doc.getString("eventType") ?: "",
+                                summary = doc.getString("summary") ?: "",
+                                previousUpiMasked = doc.getString("previousUpiMasked") ?: "",
+                                newUpiMasked = doc.getString("newUpiMasked") ?: "",
+                                actorEmail = doc.getString("actorEmail") ?: "",
+                                createdAt = doc.getLong("createdAt") ?: 0L
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
                     }
-                } ?: emptyList()
-                trySend(list)
+                    trySend(list)
+                }
             }
         awaitClose { listener.remove() }
-    }
+    }.shareIn(
+        scope = repoScope,
+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 3_000, replayExpirationMillis = 0),
+        replay = 1
+    )
+
+    fun getSecurityAuditLogsFlow(): Flow<List<SecurityAuditLog>> = securityAuditLogsShared
 
     // ── Status & Days (delegated to ReminderEngine) ─
 

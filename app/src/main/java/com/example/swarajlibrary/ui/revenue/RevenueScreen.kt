@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.example.swarajlibrary.data.*
 import com.example.swarajlibrary.theme.*
 import com.example.swarajlibrary.ui.animations.*
+import com.example.swarajlibrary.ui.common.rememberCurrentDayMidnight
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -40,17 +41,40 @@ fun RevenueScreen(
 ) {
     val allStudents by repository.getAllStudents().collectAsState(initial = emptyList())
     val paymentHistory by repository.getPaymentRecordsFlow().collectAsState(initial = emptyList())
+    val todayMidnight = rememberCurrentDayMidnight()
 
-    val expectedMonthlyTotal = allStudents.sumOf { it.feeAmount }
-    val collectedActive = allStudents
-        .filter { it.feeStatus == "PAID" && repository.getDaysRemaining(it) >= 0 }
-        .sumOf { it.feeAmount }
-    val pendingOrExpired = allStudents
-        .filter { it.feeStatus == "PENDING" || repository.getDaysRemaining(it) < 0 }
-    val dueAmountTotal = pendingOrExpired.sumOf { it.feeAmount }
+    val summary = remember(allStudents, todayMidnight) {
+        var expected = 0
+        var collected = 0
+        var due = 0
+        var dueCount = 0
+        var cash = 0
+        var upi = 0
+        val byHall = mutableMapOf<Int, MutableList<Student>>()
 
-    val cashCount = allStudents.count { it.paymentMode.equals("Cash", ignoreCase = true) }
-    val upiCount = allStudents.count { it.paymentMode.equals("UPI", ignoreCase = true) }
+        for (s in allStudents) {
+            expected += s.feeAmount
+            val days = ReminderEngine.getDaysRemaining(s, todayMidnight = todayMidnight)
+            if (s.feeStatus == "PAID" && days >= 0) {
+                collected += s.feeAmount
+            }
+            if (s.feeStatus == "PENDING" || days < 0) {
+                due += s.feeAmount
+                dueCount++
+            }
+            if (s.paymentMode.equals("Cash", ignoreCase = true)) cash++
+            else if (s.paymentMode.equals("UPI", ignoreCase = true)) upi++
+            byHall.getOrPut(s.hallId) { mutableListOf() }.add(s)
+        }
+        RevenueSummary(expected, collected, due, dueCount, cash, upi, byHall)
+    }
+    val expectedMonthlyTotal = summary.expectedMonthlyTotal
+    val collectedActive = summary.collectedActive
+    val dueAmountTotal = summary.dueAmountTotal
+    val pendingOrExpiredCount = summary.pendingOrExpiredCount
+    val cashCount = summary.cashCount
+    val upiCount = summary.upiCount
+    val studentsByHall = summary.studentsByHall
 
     Scaffold(
         topBar = {
@@ -135,7 +159,7 @@ fun RevenueScreen(
                                 )
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                Text("Pending / Overdue (${pendingOrExpired.size})", color = White.copy(alpha = 0.7f), fontSize = 11.sp)
+                                Text("Pending / Overdue ($pendingOrExpiredCount)", color = White.copy(alpha = 0.7f), fontSize = 11.sp)
                                 AnimatedCounterText(
                                     targetValue = dueAmountTotal,
                                     prefix = "₹",
@@ -178,8 +202,8 @@ fun RevenueScreen(
             }
 
             itemsIndexed(HallConfig.halls, key = { _, hall -> hall.id }) { idx, hall ->
-                val hallStudents = allStudents.filter { it.hallId == hall.id }
-                val hallRev = hallStudents.sumOf { it.feeAmount }
+                val hallStudents = studentsByHall[hall.id].orEmpty()
+                val hallRev = remember(hallStudents) { hallStudents.sumOf { it.feeAmount } }
                 val hallPotential = hall.totalSeats * hall.monthlyFee
                 val ratio = if (hall.totalSeats > 0) hallStudents.size.toFloat() / hall.totalSeats else 0f
                 val animatedRatio by animateFloatAsState(
@@ -244,7 +268,7 @@ fun RevenueScreen(
             // ── Recent Payments & Renewals Log ──
             item {
                 Text(
-                    "Recent Payments & Renewals",
+                    "Recent Payments & Renewals (${paymentHistory.size})",
                     fontWeight = FontWeight.ExtraBold,
                     color = NavyBlue,
                     fontSize = 16.sp,
@@ -276,15 +300,22 @@ fun RevenueScreen(
                 }
             } else {
                 itemsIndexed(paymentHistory, key = { _, it -> it.id }) { _, record ->
-                    PaymentHistoryCard(
-                        record = record,
-                        modifier = Modifier.animateItem()
-                    )
+                    PaymentHistoryCard(record = record)
                 }
             }
         }
     }
 }
+
+private data class RevenueSummary(
+    val expectedMonthlyTotal: Int,
+    val collectedActive: Int,
+    val dueAmountTotal: Int,
+    val pendingOrExpiredCount: Int,
+    val cashCount: Int,
+    val upiCount: Int,
+    val studentsByHall: Map<Int, List<Student>>
+)
 
 @Composable
 private fun PaymentHistoryCard(record: PaymentRecord, modifier: Modifier = Modifier) {

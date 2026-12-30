@@ -50,10 +50,12 @@ import androidx.compose.ui.window.Dialog
 import com.example.swarajlibrary.data.FirestoreRepository
 import com.example.swarajlibrary.data.HallConfig
 import com.example.swarajlibrary.data.LibrarySettings
+import com.example.swarajlibrary.data.ReminderEngine
 import com.example.swarajlibrary.data.Student
 import com.example.swarajlibrary.theme.*
 import com.example.swarajlibrary.ui.animations.*
 import com.example.swarajlibrary.ui.common.ContactActions
+import com.example.swarajlibrary.ui.common.rememberCurrentDayMidnight
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -72,8 +74,8 @@ fun HallScreen(
     val syncState by repository.syncState.collectAsState()
     val seatMap = remember(students) { students.associateBy { it.seatNumber } }
 
-    var previousOccupiedSeats by remember { mutableStateOf<Set<Int>?>(null) }
-    var newlyVacatedSeats by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var previousOccupiedSeats by remember(hallId) { mutableStateOf<Set<Int>?>(null) }
+    var newlyVacatedSeats by remember(hallId) { mutableStateOf<List<Int>>(emptyList()) }
 
     LaunchedEffect(seatMap) {
         val currentOccupied = seatMap.keys.toSet()
@@ -89,6 +91,7 @@ fun HallScreen(
 
     var selectedSeatForStudent by remember { mutableStateOf<Int?>(null) }
     var seatFilter by remember { mutableStateOf("All") }
+    val todayMidnight = rememberCurrentDayMidnight()
 
     val filterOptions = remember(isAdmin) {
         if (isAdmin) {
@@ -98,13 +101,13 @@ fun HallScreen(
         }
     }
 
-    val displayedSeats = remember(seatMap, seatFilter, hall.totalSeats, isAdmin, settings.reminderDaysBefore) {
+    val displayedSeats = remember(seatMap, seatFilter, hall.totalSeats, isAdmin, settings.reminderDaysBefore, todayMidnight) {
         (1..hall.totalSeats).filter { seatNum ->
             val st = seatMap[seatNum]
             when (seatFilter) {
                 "Vacant" -> st == null
                 "Occupied" -> st != null
-                "Due / Expiring" -> st != null && (st.feeStatus == "PENDING" || repository.getDaysRemaining(st) <= settings.reminderDaysBefore)
+                "Due / Expiring" -> st != null && (st.feeStatus == "PENDING" || ReminderEngine.getDaysRemaining(st, todayMidnight = todayMidnight) <= settings.reminderDaysBefore)
                 else -> true
             }
         }
@@ -320,7 +323,8 @@ fun HallScreen(
                                 student = student,
                                 isAdmin = isAdmin,
                                 isNewlyVacated = seatNum in newlyVacatedSeats,
-                                repository = repository,
+                                reminderDaysBefore = settings.reminderDaysBefore,
+                                todayMidnight = todayMidnight,
                                 onClick = {
                                     if (isAdmin) {
                                         onSeatClick(hallId, seatNum, student?.id)
@@ -494,10 +498,12 @@ fun ModernSeatCell(
     student: Student?,
     isAdmin: Boolean,
     isNewlyVacated: Boolean = false,
-    repository: FirestoreRepository,
+    reminderDaysBefore: Int = 3,
+    todayMidnight: Long = remember { ReminderEngine.toMidnight(System.currentTimeMillis()) },
     onClick: () -> Unit
 ) {
-    val (bgColor, textColor, borderColor) = remember(student, isAdmin, isNewlyVacated) {
+    val safeWindow = reminderDaysBefore.coerceIn(1, 10)
+    val (bgColor, textColor, borderColor) = remember(student, isAdmin, isNewlyVacated, safeWindow, todayMidnight) {
         if (student == null) {
             Triple(
                 if (isNewlyVacated) StatusGreenLight else SeatAvailable,
@@ -505,13 +511,13 @@ fun ModernSeatCell(
                 if (isNewlyVacated) StatusGreen else SeatAvailableBorder
             )
         } else if (isAdmin) {
-            val days = repository.getDaysRemaining(student)
+            val days = ReminderEngine.getDaysRemaining(student, todayMidnight = todayMidnight)
             val isPending = student.feeStatus == "PENDING"
             when {
                 isPending -> Triple(SeatPending, White, SeatPending)
                 days < 0 -> Triple(SeatExpired, White, SeatExpired)
                 days == 0 -> Triple(SeatExpiring, White, SeatExpiring)
-                days <= 2 -> Triple(SeatExpiringSoon, White, SeatExpiringSoon)
+                days <= safeWindow -> Triple(SeatExpiringSoon, White, SeatExpiringSoon)
                 else -> Triple(SeatOccupied, White, SeatOccupiedBorder)
             }
         } else {

@@ -9,12 +9,14 @@ plugins {
 android {
     namespace = "com.example.swarajlibrary"
     compileSdk = 36
+    val useLocalFirebaseEmulator = providers.gradleProperty("localFirebaseEmulator").orNull == "true"
     defaultConfig {
         applicationId = "com.example.swarajlibrary"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "3.3"
+        versionCode = 7
+        versionName = "3.4"
+        buildConfigField("boolean", "USE_LOCAL_FIREBASE_EMULATOR", "false")
     }
 
     val keystorePropsFile = rootProject.file("keystore.properties")
@@ -55,7 +57,10 @@ android {
             matchingFallbacks += listOf("release", "debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
-        debug { isDebuggable = true }
+        debug {
+            isDebuggable = true
+            buildConfigField("boolean", "USE_LOCAL_FIREBASE_EMULATOR", useLocalFirebaseEmulator.toString())
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
